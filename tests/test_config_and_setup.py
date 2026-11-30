@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -248,3 +249,19 @@ def test_build_standalone_pyinstaller_args_excludes_torch(tmp_path):
     assert "onnxruntime" in args
     assert "torch" in args
     assert args[-1].endswith("entrypoint.py")
+
+
+def test_colab_notebook_json_and_python_syntax():
+    nb_path = Path(__file__).resolve().parent.parent / "training" / "colab_sanma_v5_train.ipynb"
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb["nbformat"] == 4
+    code_cells = [cell for cell in nb["cells"] if cell.get("cell_type") == "code"]
+    assert len(code_cells) >= 6
+    for index, cell in enumerate(code_cells):
+        source_lines = cell["source"]
+        code = "".join(
+            line for line in source_lines
+            if not line.lstrip().startswith(("!", "%"))
+        )
+        assert code.strip(), f"empty code cell {index}"
+        compile(code, f"colab_sanma_v5_train.ipynb#cell-{index}", "exec")

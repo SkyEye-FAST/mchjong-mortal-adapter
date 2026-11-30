@@ -55,6 +55,13 @@ uv run --group export python scripts\export_onnx.py --players 3 --sanma-runtime 
 uv run --group export python scripts\export_onnx.py --players 3 --version 5 --mortal-checkout R:\Java\mortal-sanma --model path\to\mortal.pth --libriichi-path path\to\libriichi_sanma --module-name libriichi_sanma --output build\mortal-3p-v5.onnx
 ```
 
+### Training personal sanma v5 weights on Google Colab Pro
+
+To train your own `mortal-3p-v5` weights (`b40c192` on Colab Pro L4/A100 with
+Google Drive checkpoint resume and automatic `.onnx` export), open
+[`training/colab_sanma_v5_train.ipynb`](training/colab_sanma_v5_train.ipynb) in
+Colab (or launch a session with `colab new --gpu L4` / `A100` + `colab drivemount`).
+
 ### Run from source
 
 Use Python 3.11, uv and a Rust toolchain for the official four-player extension.
