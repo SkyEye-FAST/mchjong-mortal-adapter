@@ -15,7 +15,7 @@ HONORS = "ESWNPFC"
 DRAW_TAGS = {"T": 0, "U": 1, "V": 2}
 DISCARD_TAGS = {"D": 0, "E": 1, "F": 2}
 SANMA_PHOENIX_ID_RE = re.compile(r"\d{10}gm-00b9-[0-9a-f]{4}-[0-9a-f]{8}")
-SCC_FILE_RE = re.compile(r"scc\d+\.html\.gz")
+SCC_FILE_RE = re.compile(r"(?:\d{4}/)?scc\d+\.html\.gz")
 USER_AGENT = "mchjong-mortal-adapter/0.1"
 
 
@@ -237,16 +237,18 @@ def _http_get_bytes(url: str, timeout: float = 15.0, retries: int = 3) -> bytes:
 
 def collect_phoenix_sanma_ids(target_count: int) -> list[str]:
     scc_files: list[str] = []
-    for index_url in ("https://tenhou.net/sc/raw/list.cgi", "https://tenhou.net/sc/raw/list.cgi?old"):
+    # Prefer daily archives (`list.cgi?old`, ~300-400 games/file) before hourly files (`list.cgi`).
+    for index_url in ("https://tenhou.net/sc/raw/list.cgi?old", "https://tenhou.net/sc/raw/list.cgi"):
         try:
             body = _http_get_bytes(index_url).decode("utf-8", errors="ignore")
         except Exception:
             continue
-        scc_files.extend(SCC_FILE_RE.findall(body))
+        found = SCC_FILE_RE.findall(body)
+        scc_files.extend(reversed(found))
 
     seen_files: set[str] = set()
     ordered_scc = []
-    for item in reversed(scc_files):
+    for item in scc_files:
         if item not in seen_files:
             seen_files.add(item)
             ordered_scc.append(item)
