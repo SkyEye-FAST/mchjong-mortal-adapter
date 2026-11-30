@@ -3,7 +3,9 @@
 __pycache__/
 *.py[cod]
 *.pth
+*.onnx
 *.pyd
 *.so
+adapter.toml
 build/
 dist/

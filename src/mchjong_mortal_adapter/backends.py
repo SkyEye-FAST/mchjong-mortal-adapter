@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Protocol
 
 from . import UPSTREAM_REVISION
+from .onnx_engine import OnnxMortalEngine
 from .sanma_protocol import from_libriichi3p, to_libriichi3p
 
 LOGGER = logging.getLogger(__name__)
@@ -69,6 +70,27 @@ def _import_path(path: Path) -> None:
     if not path.is_dir():
         raise ValueError(f"module directory does not exist: {path}")
     sys.path.insert(0, str(path))
+
+
+def _find_extension_dir(root: Path, module_name: str) -> Path:
+    patterns = (
+        (f"{module_name}*.pyd", f"{module_name}*.so")
+        if sys.platform.startswith("win")
+        else (f"{module_name}*.so",)
+    )
+    for pattern in patterns:
+        if next(root.glob(pattern), None) is not None:
+            return root
+    if (root / module_name / "__init__.py").is_file():
+        return root
+    for pattern in patterns:
+        match = next(root.rglob(pattern), None)
+        if match is not None:
+            return match.parent
+    package_init = next(root.rglob(f"{module_name}/__init__.py"), None)
+    if package_init is not None:
+        return package_init.parent.parent
+    return root
 
 
 def _revision(checkout: Path, expected: str, name: str) -> Path:
@@ -194,6 +216,82 @@ class ThreePlayerBackend:
     def react(self, bot: object, event: dict, can_act: bool) -> dict | None:
         result = bot.react(json.dumps(to_libriichi3p(event), separators=(",", ":")),
                            can_act=can_act)
+        return from_libriichi3p(json.loads(result)) if result is not None else None
+
+    def resolve_reach(self, bot: object, response: dict, seat: int) -> tuple[dict, bool]:
+        result = self.react(bot, {"type": "reach", "actor": seat}, True)
+        if result is None:
+            raise ValueError("sanma Mortal did not choose a reach discard")
+        return result, True
+
+
+class OnnxFourPlayerBackend:
+    """Four-player Mortal inference using ONNX Runtime without PyTorch."""
+
+    def __init__(self, model_path: Path, libriichi_path: Path, *, name: str = "mortal-4p"):
+        self.name = name
+        libriichi_root = libriichi_path.resolve(strict=True)
+        ext_dir = _find_extension_dir(libriichi_root, "libriichi")
+        _import_path(ext_dir)
+        extension = importlib.import_module("libriichi")
+        if not Path(extension.__file__).resolve().is_relative_to(libriichi_root):
+            raise ValueError("libriichi was loaded from a different runtime")
+        consts = importlib.import_module("libriichi.consts")
+        if consts.ACTION_SPACE != 46:
+            raise ValueError(f"official Mortal action space must be 46, got {consts.ACTION_SPACE}")
+        self.Bot = importlib.import_module("libriichi.mjai").Bot
+        self.engine = OnnxMortalEngine(
+            model_path,
+            action_space=46,
+            obs_channels=1012,
+            name=name,
+        )
+        self.version = 4
+        LOGGER.info("Loaded ONNX backend %s (model=%s, libriichi=%s)", self.name, model_path.resolve(), ext_dir)
+
+    def new_bot(self, seat: int) -> object:
+        return self.Bot(self.engine, seat)
+
+    def react(self, bot: object, event: dict, can_act: bool) -> dict | None:
+        result = bot.react(json.dumps(event, separators=(",", ":")), can_act=can_act)
+        return json.loads(result) if result is not None else None
+
+    def resolve_reach(self, bot: object, response: dict, seat: int) -> tuple[dict, bool]:
+        result = self.react(bot, {"type": "reach", "actor": seat}, True)
+        if result is None:
+            raise ValueError("Mortal did not choose a reach discard")
+        return result, True
+
+
+class OnnxThreePlayerBackend:
+    """Three-player Akagi Mortal inference using ONNX Runtime without PyTorch."""
+
+    def __init__(self, model_path: Path, libriichi3p_path: Path, *, name: str = "mortal-3p"):
+        self.name = name
+        libriichi3p_root = libriichi3p_path.resolve(strict=True)
+        ext_dir = _find_extension_dir(libriichi3p_root, "libriichi3p")
+        _import_path(ext_dir)
+        extension = importlib.import_module("libriichi3p")
+        if not Path(extension.__file__).resolve().is_relative_to(libriichi3p_root):
+            raise ValueError("libriichi3p was loaded from a different runtime")
+        consts = importlib.import_module("libriichi3p.consts")
+        if consts.ACTION_SPACE != 44 or consts.obs_shape(4) != (775, 34):
+            raise ValueError("Akagi sanma runtime must use 44 actions and 775 observation channels")
+        self.Bot = importlib.import_module("libriichi3p.mjai").Bot
+        self.engine = OnnxMortalEngine(
+            model_path,
+            action_space=44,
+            obs_channels=775,
+            name=name,
+        )
+        self.version = 4
+        LOGGER.info("Loaded ONNX backend %s (model=%s, libriichi3p=%s)", self.name, model_path.resolve(), ext_dir)
+
+    def new_bot(self, seat: int) -> object:
+        return self.Bot(self.engine, seat)
+
+    def react(self, bot: object, event: dict, can_act: bool) -> dict | None:
+        result = bot.react(json.dumps(to_libriichi3p(event), separators=(",", ":")), can_act=can_act)
         return from_libriichi3p(json.loads(result)) if result is not None else None
 
     def resolve_reach(self, bot: object, response: dict, seat: int) -> tuple[dict, bool]:

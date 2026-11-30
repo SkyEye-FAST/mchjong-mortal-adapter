@@ -11,13 +11,17 @@ requires-python = ">=3.11,<3.12"
 dependencies = [
   "fastapi>=0.115,<1",
   "numpy>=2,<3",
-  "requests>=2.28,<3",
-  "torch>=2.5,<3",
+  "onnxruntime>=1.20,<2",
   "uvicorn>=0.34,<1",
 ]
 
+[project.optional-dependencies]
+torch = ["requests>=2.28,<3", "torch>=2.5,<3"]
+
 [dependency-groups]
 dev = ["httpx>=0.28,<1", "pytest>=8,<10"]
+export = ["onnx>=1.17,<2", "requests>=2.28,<3", "torch>=2.5,<3"]
+build = ["pyinstaller>=6.10,<7"]
 
 [project.scripts]
 mchjong-mortal-adapter = "mchjong_mortal_adapter.cli:main"
