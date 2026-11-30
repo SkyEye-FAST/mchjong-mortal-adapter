@@ -265,3 +265,62 @@ def test_colab_notebook_json_and_python_syntax():
         )
         assert code.strip(), f"empty code cell {index}"
         compile(code, f"colab_sanma_v5_train.ipynb#cell-{index}", "exec")
+
+
+def test_tenhou_xml_to_sanma_mjai_conversion():
+    mod_path = Path(__file__).resolve().parent.parent / "training" / "tenhou_xml_to_sanma_mjai.py"
+    spec = importlib.util.spec_from_file_location("tenhou_xml_to_sanma_mjai", mod_path)
+    assert spec is not None and spec.loader is not None
+    conv = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(conv)
+
+    assert conv.tile_to_mjai(16) == "5mr"
+    assert conv.tile_to_mjai(52) == "5pr"
+    assert conv.tile_to_mjai(88) == "5sr"
+    assert conv.tile_to_mjai(123) == "N"
+
+    # Encode melds: nuki (N=123), pon (1p=36,37,38 called=37 from shimocha), kakan (1p+39), ankan (1m), daiminkan (9m)
+    m_nuki = (123 << 8) | (1 << 5)
+    assert conv.decode_sanma_meld(1, m_nuki) == {"type": "nukidora", "actor": 1, "pai": "N"}
+    m_pon = (1 << 0) | (1 << 3) | (3 << 5) | ((9 * 3 + 1) << 9)
+    assert conv.decode_sanma_meld(0, m_pon, 1) == {
+        "type": "pon", "actor": 0, "target": 1, "pai": "1p", "consumed": ["1p", "1p"],
+    }
+    m_kakan = (1 << 0) | (1 << 4) | (3 << 5) | ((9 * 3 + 1) << 9)
+    assert conv.decode_sanma_meld(0, m_kakan) == {
+        "type": "kakan", "actor": 0, "pai": "1p", "consumed": ["1p", "1p", "1p"],
+    }
+    m_ankan = 0 << 8
+    assert conv.decode_sanma_meld(2, m_ankan) == {
+        "type": "ankan", "actor": 2, "consumed": ["1m", "1m", "1m", "1m"],
+    }
+    m_daiminkan = (1 << 0) | (35 << 8)
+    assert conv.decode_sanma_meld(0, m_daiminkan, 1) == {
+        "type": "daiminkan", "actor": 0, "target": 1, "pai": "9m", "consumed": ["9m", "9m", "9m"],
+    }
+
+    xml_sample = """<mjloggm ver="2.3">
+      <UN n0="P0" n1="P1" n2="P2"/>
+      <INIT seed="4,1,2,0,0,108" ten="350,350,350,0" oya="0"
+            hai0="0,4,8,12,16,20,24,28,32,36,40,44,48"
+            hai1="1,5,9,13,17,21,25,29,33,37,41,45,49"
+            hai2="2,6,10,14,18,22,26,30,34,38,42,46,50"/>
+      <T52/><D52/><U53/><E54/><V123/><N who="2" m="31520"/><V55/><F55/>
+      <REACH who="0" step="1"/><D0/><REACH who="0" step="2"/><DORA hai="112"/>
+      <AGARI who="1" fromWho="0" sc="350,-40,350,40,350,0,0,0" doraHaiUra="116"/>
+      <AGARI who="2" fromWho="0" sc="310,-40,390,0,350,40,0,0"/>
+      <INIT seed="5,0,0,0,0,108" ten="270,390,390,0" oya="1"
+            hai0="0,4,8,12,16,20,24,28,32,36,40,44,48"
+            hai1="1,5,9,13,17,21,25,29,33,37,41,45,49"
+            hai2="2,6,10,14,18,22,26,30,34,38,42,46,50"/>
+      <RYUUKYOKU sc="270,10,390,-10,390,0,0,0"/>
+    </mjloggm>"""
+    events = conv.convert_xml_to_mjai(xml_sample)
+    assert events[0] == {"type": "start_game", "names": ["P0", "P1", "P2"]}
+    assert events[1]["bakaze"] == "S" and events[1]["kyoku"] == 1
+    assert events[1]["honba"] == 1 and events[1]["kyotaku"] == 2
+    assert any(ev == {"type": "dahai", "actor": 0, "pai": "5pr", "tsumogiri": True} for ev in events)
+    assert any(ev == {"type": "dahai", "actor": 1, "pai": "5p", "tsumogiri": False} for ev in events)
+    assert events.count({"type": "end_kyoku"}) == 2
+    assert any(ev.get("type") == "hora" and ev.get("ura_markers") == ["W"] for ev in events)
+    assert events[-1] == {"type": "end_game"}
