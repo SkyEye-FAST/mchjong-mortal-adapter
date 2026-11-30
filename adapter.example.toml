@@ -1,0 +1,42 @@
+# Example configuration for running mchjong-mortal-adapter as a standalone service:
+#   uv run mchjong-mortal-adapter --config adapter.example.toml
+
+[server]
+host = "127.0.0.1"
+port = 8791
+log_level = "info"
+session_ttl_seconds = 1800
+# Optional Bearer token for non-loopback deployments (or set MCHJONG_ADAPTER_AUTH_TOKEN):
+# auth_token = "replace-with-random-secret"
+
+[[bots]]
+id = "mortal-4p"
+name = "Mortal 4P"
+kind = "mortal-4p"
+player_count = 4
+presets = ["TENHOU_4"]
+mortal_checkout = "C:/Java/Mortal"
+model_path = "build/akagi4/mortal.pth"
+libriichi_path = "build/libriichi4"
+device = "cpu"
+
+[[bots]]
+id = "mortal-3p"
+name = "Mortal 3P"
+kind = "akagi-3p"
+player_count = 3
+presets = ["TENHOU_3"]
+runtime_path = "build/akagi3"
+device = "cpu"
+
+# Optional external mjai JSONL subprocess bot (Akagi/mjai.app style):
+# [[bots]]
+# id = "custom-mjai"
+# name = "Custom MJAI Bot"
+# kind = "mjai-subprocess"
+# player_count = 4
+# presets = ["TENHOU_4"]
+# command = ["python", "bot.py", "{seat}"]
+# cwd = "path/to/bot"
+# timeout_seconds = 15.0
+# include_can_act = false

@@ -1,14 +1,24 @@
 """Small loopback HTTP API for MChjong's server-owned decisions."""
 
+import hmac
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 
 from .contracts import PROTOCOL_VERSION, DecisionRequest, DecisionResponse
 from .service import DecisionError, DecisionService
 
 
-def create_app(service: DecisionService) -> FastAPI:
+def create_app(service: DecisionService, *, auth_token: str | None = None) -> FastAPI:
+    expected_token = auth_token or None
+
+    def require_auth(authorization: str | None = Header(default=None)) -> None:
+        if expected_token is None:
+            return
+        scheme, _, token = (authorization or "").partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(token, expected_token):
+            raise HTTPException(401, "unauthorized")
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         try:
@@ -22,7 +32,7 @@ def create_app(service: DecisionService) -> FastAPI:
     def health() -> dict:
         return {"protocol_version": PROTOCOL_VERSION, "status": "ready", "bots": len(service.bots)}
 
-    @app.get("/v1/bots")
+    @app.get("/v1/bots", dependencies=[Depends(require_auth)])
     def bots() -> dict:
         return {
             "protocol_version": PROTOCOL_VERSION,
@@ -37,7 +47,7 @@ def create_app(service: DecisionService) -> FastAPI:
             ],
         }
 
-    @app.post("/v1/decisions", response_model=DecisionResponse)
+    @app.post("/v1/decisions", response_model=DecisionResponse, dependencies=[Depends(require_auth)])
     def decide(request: DecisionRequest) -> DecisionResponse:
         try:
             return service.decide(request)

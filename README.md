@@ -30,6 +30,13 @@ The following PowerShell commands keep checkouts, archives and extracted runtime
 files in local paths outside the Git index:
 
 ```powershell
+uv run python scripts\setup_runtime.py --runtime-dir build --mortal-checkout C:\Java\Mortal --config-out adapter.toml
+uv run mchjong-mortal-adapter --config adapter.toml
+```
+
+Or run the equivalent manual steps when preparing local checkouts outside Git:
+
+```powershell
 git clone https://github.com/Equim-chan/Mortal.git C:\Java\Mortal
 git -C C:\Java\Mortal checkout 0cff2b52982be5b1163aa9a62fb01f03ce91e0d2
 cargo build --manifest-path C:\Java\Mortal\libriichi\Cargo.toml --release --lib
@@ -44,16 +51,20 @@ uv sync --python 3.11
 uv run mchjong-mortal-adapter --mortal-checkout C:\Java\Mortal --model-4p build\akagi4\mortal.pth --libriichi-4p-path build\libriichi4 --sanma-runtime build\akagi3
 ```
 
-Compare both archive hashes with the table before extraction. The service
-listens on `127.0.0.1:8791` by default; `--host`, `--port` and `--log-level`
-(`debug`, `info`, `warning`, `error`) override them. You can serve four-player
-only (omit `--sanma-runtime`), three-player only (pass `--sanma-runtime`
-alone), or both backends together; when configuring four-player inference,
-`--mortal-checkout`, `--model-4p` and `--libriichi-4p-path` must be supplied
-together. Run one Uvicorn worker so each model loads once and all seat sessions
-share it. On other platforms, build the official `libriichi` extension for that
-Python interpreter and place it under `--libriichi-4p-path`; the Akagi bundle
-selects its matching `libriichi3p` binary from its `libriichi/` directory.
+Compare both archive hashes with the table before extraction. For multi-bot
+deployments or custom `mjai-subprocess` bots, start from
+[adapter.example.toml](adapter.example.toml) and pass `--config`. The service
+listens on `127.0.0.1:8791` by default; `--host`, `--port`, `--log-level`
+(`debug`, `info`, `warning`, `error`) and `--auth-token` (or
+`MCHJONG_ADAPTER_AUTH_TOKEN` / `server.auth_token`) override them. When
+`auth_token` is set, `/v1/bots` and `/v1/decisions` require
+`Authorization: Bearer <token>` while `/v1/health` remains open. You can serve
+four-player only (omit `--sanma-runtime`), three-player only (pass
+`--sanma-runtime` alone), or multiple bots configured via TOML. Run one Uvicorn
+worker so each model loads once and all seat sessions share it. On other
+platforms, build the official `libriichi` extension for that Python interpreter
+and place it under `--libriichi-4p-path`; the Akagi bundle selects its matching
+`libriichi3p` binary from its `libriichi/` directory.
 
 ## HTTP contract
 
