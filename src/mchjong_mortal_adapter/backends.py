@@ -3,6 +3,7 @@
 import importlib
 import importlib.util
 import json
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,8 @@ from typing import Protocol
 
 from . import UPSTREAM_REVISION
 from .sanma_protocol import from_libriichi3p, to_libriichi3p
+
+LOGGER = logging.getLogger(__name__)
 
 
 class BotBackend(Protocol):
@@ -81,6 +84,7 @@ class FourPlayerBackend:
         )
         self.Bot = Bot
         self.version = version
+        LOGGER.info("Loaded backend %s (version=%s, model=%s)", self.name, self.version, model_path.resolve())
 
     def new_bot(self, seat: int) -> object:
         return self.Bot(self.engine, seat)
@@ -129,6 +133,7 @@ class ThreePlayerBackend:
         )
         self.Bot = model.Bot
         self.version = version
+        LOGGER.info("Loaded backend %s (version=%s, runtime=%s)", self.name, self.version, runtime)
 
     def new_bot(self, seat: int) -> object:
         return self.Bot(self.engine, seat)

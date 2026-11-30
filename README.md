@@ -45,12 +45,15 @@ uv run mchjong-mortal-adapter --mortal-checkout C:\Java\Mortal --model-4p build\
 ```
 
 Compare both archive hashes with the table before extraction. The service
-listens on `127.0.0.1:8791` by default; `--host` and `--port` override it.
-Omit `--sanma-runtime` to serve four-player games only. Run one Uvicorn worker
-so each model loads once and all seat sessions share it. On other platforms,
-build the official `libriichi` extension for that Python interpreter and place
-it under `--libriichi-4p-path`; the Akagi bundle selects its matching
-`libriichi3p` binary from its `libriichi/` directory.
+listens on `127.0.0.1:8791` by default; `--host`, `--port` and `--log-level`
+(`debug`, `info`, `warning`, `error`) override them. You can serve four-player
+only (omit `--sanma-runtime`), three-player only (pass `--sanma-runtime`
+alone), or both backends together; when configuring four-player inference,
+`--mortal-checkout`, `--model-4p` and `--libriichi-4p-path` must be supplied
+together. Run one Uvicorn worker so each model loads once and all seat sessions
+share it. On other platforms, build the official `libriichi` extension for that
+Python interpreter and place it under `--libriichi-4p-path`; the Akagi bundle
+selects its matching `libriichi3p` binary from its `libriichi/` directory.
 
 ## HTTP contract
 
@@ -118,9 +121,12 @@ Event kinds are `DRAW`, `DISCARD`, `RIICHI_ACCEPTED`, `DORA`, `CHI`, `PON`,
 `called_tile` and `tiles` consumed from the caller's hand. A closed kan supplies
 all four tiles; an added kan supplies the added `tile` plus the original three
 pon `tiles`; a north extraction supplies its `tile`. `DORA` supplies `tile`
-only. A reaction request supplies `focus` with the claiming source seat and
-tile. `melds` lists the acting seat's existing pon tiles when an added kan is
-legal. `drawn_tile` disambiguates an ordinary discard from tsumogiri.
+only; any `DORA` events recorded immediately after a `DISCARD` (delayed open-kan
+dora) are ordered ahead of `dahai` when feeding `libriichi` so the discard
+remains the actionable final event. A reaction request supplies `focus` with the
+claiming source seat and tile. `melds` lists the acting seat's existing pon
+tiles when an added kan is legal. `drawn_tile` disambiguates an ordinary discard
+from tsumogiri.
 
 The adapter resolves Mortal's `reach` followed by `dahai` into one `RIICHI`
 choice, matches call source and consumed tiles, and handles kan selection and

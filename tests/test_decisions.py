@@ -1,3 +1,4 @@
+import logging
 import sys
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from mchjong_mortal_adapter import UPSTREAM_REVISION
 from mchjong_mortal_adapter.api import create_app
 from mchjong_mortal_adapter.backends import FourPlayerBackend, ThreePlayerBackend, _revision
+from mchjong_mortal_adapter.cli import parse_args
 from mchjong_mortal_adapter.contracts import PROTOCOL_VERSION, DecisionRequest
 from mchjong_mortal_adapter.mjai import face, match_action
 from mchjong_mortal_adapter.sanma_protocol import from_libriichi3p, to_libriichi3p
@@ -399,3 +401,95 @@ def test_sanma_mjai_uses_four_slot_runtime_shape():
     assert from_libriichi3p({"type": "nukidora", "actor": 0, "pai": "N"}) == {
         "type": "kita", "actor": 0,
     }
+
+
+def test_delayed_kan_dora_after_discard_precedes_dahai():
+    backend = FakeBackend([{"type": "none"}, {"type": "dahai", "actor": 0, "pai": "1m", "tsumogiri": False}])
+    service = DecisionService({backend.name: (4, backend)})
+    reaction = request(
+        events=[{"kind": "DISCARD", "seat": 1, "tile": 0}, {"kind": "DORA", "tile": 112}],
+        focus={"seat": 1, "tile": 0},
+        actions=[{"type": "PASS"}],
+    )
+    assert service.decide(reaction).action_index == 0
+    # After start_game and start_kyoku, dora precedes dahai and only dahai gets can_act=True.
+    fed = backend.bots[0]["events"][2:]
+    assert [event["type"] for event, _ in fed] == ["dora", "dahai"]
+    assert [can_act for _, can_act in fed] == [False, True]
+
+    follow_up = request(
+        decision=2,
+        events=[
+            *reaction.events,
+            {"kind": "DISCARD", "seat": 2, "tile": 4},
+            {"kind": "DORA", "tile": 116},
+            {"kind": "DORA", "tile": 120},
+            {"kind": "DRAW", "seat": 0, "tile": 52},
+        ],
+        actions=[{"type": "DISCARD", "tiles": [0]}],
+    )
+    assert service.decide(follow_up).action_index == 0
+    delta_fed = backend.bots[0]["events"][4:]
+    assert [event["type"] for event, _ in delta_fed] == ["dora", "dora", "dahai", "tsumo"]
+    assert [can_act for _, can_act in delta_fed] == [False, False, False, True]
+
+
+def test_pending_reach_divergence_rebuilds_bot_from_history():
+    backend = FakeBackend([
+        {"type": "reach", "actor": 0},
+        {"type": "dahai", "actor": 0, "pai": "1m", "tsumogiri": False},
+        {"type": "dahai", "actor": 0, "pai": "2m", "tsumogiri": False},
+    ])
+    service = DecisionService({backend.name: (4, backend)})
+    first = request(actions=[{"type": "RIICHI", "tiles": [0]}])
+    assert service.decide(first).action_index == 0
+
+    diverged = request(
+        decision=2,
+        events=[
+            *first.events,
+            {"kind": "DISCARD", "seat": 0, "tile": 0, "riichi": False},
+            {"kind": "DRAW", "seat": 0, "tile": 52},
+        ],
+        actions=[{"type": "DISCARD", "tiles": [4]}],
+    )
+    assert service.decide(diverged).action_index == 0
+    assert len(backend.bots) == 2
+    rebuilt_types = [event["type"] for event, _ in backend.bots[1]["events"]]
+    assert rebuilt_types == ["start_game", "start_kyoku", "tsumo", "dahai", "tsumo"]
+    key = diverged.table_id, diverged.session_id, diverged.seat, diverged.bot_id
+    assert service.sessions[key].pending_reach is False
+
+
+def test_cli_parse_args_modes():
+    four_only = parse_args([
+        "--mortal-checkout", "Mortal", "--model-4p", "mortal.pth", "--libriichi-4p-path", "lib4",
+    ])
+    assert four_only.mortal_checkout is not None and four_only.sanma_runtime is None
+    assert four_only.log_level == "info"
+
+    three_only = parse_args(["--sanma-runtime", "akagi3", "--log-level", "debug"])
+    assert three_only.mortal_checkout is None and str(three_only.sanma_runtime) == "akagi3"
+    assert three_only.log_level == "debug"
+
+    both = parse_args([
+        "--mortal-checkout", "Mortal", "--model-4p", "mortal.pth",
+        "--libriichi-4p-path", "lib4", "--sanma-runtime", "akagi3",
+    ])
+    assert both.mortal_checkout is not None and both.sanma_runtime is not None
+
+    with pytest.raises(SystemExit):
+        parse_args([])
+    with pytest.raises(SystemExit):
+        parse_args(["--mortal-checkout", "Mortal"])
+
+
+def test_illegal_action_logs_diagnostic_context(caplog):
+    backend = FakeBackend([{"type": "pon", "actor": 0, "target": 1, "pai": "1m", "consumed": ["1m", "1m"]}])
+    service = DecisionService({backend.name: (4, backend)})
+    with caplog.at_level(logging.WARNING, logger="mchjong_mortal_adapter.service"):
+        with pytest.raises(DecisionError) as error:
+            service.decide(request(decision=7))
+    assert error.value.status == 422
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert any("bot_id=fake" in message and "decision=7" in message and "'pon'" in message for message in warnings)

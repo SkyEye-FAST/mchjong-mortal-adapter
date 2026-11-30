@@ -72,6 +72,24 @@ def event_lines(event: GameEvent, player_count: int) -> list[dict]:
              "consumed": consumed}]
 
 
+def events_to_mjai(events: list[GameEvent], player_count: int) -> list[dict]:
+    """Translate events to mjai, ordering delayed kan dora ahead of the discard."""
+    lines: list[dict] = []
+    i = 0
+    while i < len(events):
+        if events[i].kind == "DISCARD":
+            j = i + 1
+            while j < len(events) and events[j].kind == "DORA":
+                lines.extend(event_lines(events[j], player_count))
+                j += 1
+            lines.extend(event_lines(events[i], player_count))
+            i = j
+        else:
+            lines.extend(event_lines(events[i], player_count))
+            i += 1
+    return lines
+
+
 def match_action(request: DecisionRequest, response: dict, reach: bool = False) -> int:
     kind = response.get("type")
     if reach and kind != "dahai":
