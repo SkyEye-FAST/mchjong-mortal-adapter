@@ -3,10 +3,11 @@
 import logging
 import threading
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from .backends import BotBackend
+from .backends import DEFAULT_PRESETS, BotBackend, RegisteredBot
 from .contracts import PROTOCOL_VERSION, DecisionRequest, DecisionResponse, GameEvent, Opening
 from .mjai import events_to_mjai, match_action, opening_event
 
@@ -20,10 +21,23 @@ class DecisionError(Exception):
         self.detail = detail
 
 
+def _close_bot(backend: BotBackend, bot: object | None) -> None:
+    if bot is None:
+        return
+    closer = getattr(backend, "close_bot", None)
+    if closer is None:
+        return
+    try:
+        closer(bot)
+    except Exception:
+        LOGGER.exception("Failed to close bot for backend %s", backend.name)
+
+
 @dataclass
 class _Session:
     hand_number: int
     opening: Opening
+    backend: BotBackend
     last_used: float = field(default_factory=time.monotonic)
     bot: object | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -37,12 +51,55 @@ class _Session:
 class DecisionService:
     SESSION_TTL_SECONDS = 30 * 60
 
-    def __init__(self, backends: dict[str, tuple[int, BotBackend]]):
-        if any(bot_id != backend.name for bot_id, (_, backend) in backends.items()):
-            raise ValueError("backend registry ID does not match backend name")
-        self.backends = backends
+    def __init__(
+        self,
+        backends: Mapping[str, tuple[int, BotBackend] | RegisteredBot] | Sequence[RegisteredBot],
+        *,
+        session_ttl_seconds: float = SESSION_TTL_SECONDS,
+    ):
+        if session_ttl_seconds <= 0:
+            raise ValueError("session_ttl_seconds must be positive")
+        bots: dict[str, RegisteredBot] = {}
+        if isinstance(backends, Mapping):
+            for bot_id, entry in backends.items():
+                if isinstance(entry, RegisteredBot):
+                    if bot_id != entry.id:
+                        raise ValueError("backend registry ID does not match RegisteredBot id")
+                    registered = entry
+                else:
+                    count, backend = entry
+                    if bot_id != backend.name:
+                        raise ValueError("backend registry ID does not match backend name")
+                    registered = RegisteredBot(
+                        id=bot_id,
+                        name=backend.name.replace("-", " ").title(),
+                        player_count=count,
+                        presets=DEFAULT_PRESETS[count],
+                        backend=backend,
+                    )
+                bots[registered.id] = registered
+        else:
+            for registered in backends:
+                if registered.id in bots:
+                    raise ValueError(f"duplicate bot id: {registered.id}")
+                bots[registered.id] = registered
+        self.bots = bots
+        self.session_ttl_seconds = session_ttl_seconds
         self.sessions: dict[tuple[UUID, UUID, int, str], _Session] = {}
         self.lock = threading.Lock()
+
+    @property
+    def backends(self) -> dict[str, tuple[int, BotBackend]]:
+        return {bot.id: (bot.player_count, bot.backend) for bot in self.bots.values()}
+
+    def close(self) -> None:
+        with self.lock:
+            sessions = list(self.sessions.values())
+            self.sessions.clear()
+        for session in sessions:
+            with session.lock:
+                _close_bot(session.backend, session.bot)
+                session.bot = None
 
     def decide(self, request: DecisionRequest) -> DecisionResponse:
         if request.protocol_version != PROTOCOL_VERSION:
@@ -52,16 +109,16 @@ class DecisionService:
                 request.session_id, request.hand_number, request.seat, request.decision,
             )
             raise DecisionError(400, f"unsupported protocol version {request.protocol_version}")
-        selected = self.backends.get(request.bot_id)
-        if selected is None or selected[0] != request.player_count:
+        registered = self.bots.get(request.bot_id)
+        if registered is None or registered.player_count != request.player_count:
             LOGGER.warning(
                 "Rejected decision: unavailable bot_id=%s player_count=%s table_id=%s session_id=%s hand=%s seat=%s decision=%s",
                 request.bot_id, request.player_count, request.table_id,
                 request.session_id, request.hand_number, request.seat, request.decision,
             )
             raise DecisionError(503, f"bot {request.bot_id} is not available for {request.player_count} players")
-        backend = selected[1]
-        if request.preset != ("TENHOU_3" if request.player_count == 3 else "TENHOU_4"):
+        backend = registered.backend
+        if request.preset not in registered.presets:
             LOGGER.warning(
                 "Rejected decision: unsupported preset=%s bot_id=%s player_count=%s table_id=%s session_id=%s hand=%s seat=%s decision=%s",
                 request.preset, request.bot_id, request.player_count, request.table_id,
@@ -70,15 +127,20 @@ class DecisionService:
             raise DecisionError(422, f"bot {request.bot_id} does not support preset {request.preset}")
         key = request.table_id, request.session_id, request.seat, request.bot_id
         while True:
+            evicted: list[_Session] = []
             with self.lock:
                 now = time.monotonic()
                 for old_key, old_session in list(self.sessions.items()):
-                    if now - old_session.last_used > self.SESSION_TTL_SECONDS and not old_session.lock.locked():
-                        del self.sessions[old_key]
+                    if now - old_session.last_used > self.session_ttl_seconds and not old_session.lock.locked():
+                        evicted.append(self.sessions.pop(old_key))
                 session = self.sessions.get(key)
                 if session is None:
-                    session = _Session(hand_number=request.hand_number, opening=request.opening)
+                    session = _Session(hand_number=request.hand_number, opening=request.opening, backend=backend)
                     self.sessions[key] = session
+            for old_session in evicted:
+                with old_session.lock:
+                    _close_bot(old_session.backend, old_session.bot)
+                    old_session.bot = None
             with session.lock:
                 with self.lock:
                     if self.sessions.get(key) is not session:
@@ -90,6 +152,7 @@ class DecisionService:
                        key: tuple[UUID, UUID, int, str], session: _Session) -> DecisionResponse:
         started = time.monotonic()
         if request.hand_number > session.hand_number:
+            _close_bot(backend, session.bot)
             session.bot = None
             session.hand_number = request.hand_number
             session.opening = request.opening
@@ -134,6 +197,7 @@ class DecisionService:
                         request.bot_id, request.table_id, request.session_id,
                         request.hand_number, request.seat, request.decision,
                     )
+                    _close_bot(backend, session.bot)
                     session.bot = None
                     session.pending_reach = False
                     lines = events_to_mjai(request.events, request.player_count)
@@ -167,6 +231,8 @@ class DecisionService:
             with self.lock:
                 if self.sessions.get(key) is session:
                     del self.sessions[key]
+            _close_bot(backend, session.bot)
+            session.bot = None
             elapsed_ms = (time.monotonic() - started) * 1000.0
             LOGGER.warning(
                 "Decision failed bot_id=%s table_id=%s session_id=%s hand=%s seat=%s decision=%s elapsed_ms=%.1f error=%s raw_result=%r tail_lines=%r legal_actions=%r",

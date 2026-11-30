@@ -11,7 +11,13 @@ from fastapi.testclient import TestClient
 
 from mchjong_mortal_adapter import UPSTREAM_REVISION
 from mchjong_mortal_adapter.api import create_app
-from mchjong_mortal_adapter.backends import FourPlayerBackend, ThreePlayerBackend, _revision
+from mchjong_mortal_adapter.backends import (
+    FourPlayerBackend,
+    MjaiSubprocessBackend,
+    RegisteredBot,
+    ThreePlayerBackend,
+    _revision,
+)
 from mchjong_mortal_adapter.cli import parse_args
 from mchjong_mortal_adapter.contracts import PROTOCOL_VERSION, DecisionRequest
 from mchjong_mortal_adapter.mjai import face, match_action
@@ -493,3 +499,112 @@ def test_illegal_action_logs_diagnostic_context(caplog):
     assert error.value.status == 422
     warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
     assert any("bot_id=fake" in message and "decision=7" in message and "'pon'" in message for message in warnings)
+
+
+def test_registered_bot_custom_metadata_and_validation():
+    backend = FakeBackend([{"type": "none"}, {"type": "none"}])
+    registered = RegisteredBot(
+        id="custom-4p",
+        name="Mortal Custom",
+        player_count=4,
+        presets=("TENHOU_4", "MAHJONG_SOUL_4"),
+        backend=backend,
+    )
+    service = DecisionService([registered])
+    client = TestClient(create_app(service))
+    assert client.get("/v1/bots").json() == {
+        "protocol_version": PROTOCOL_VERSION,
+        "bots": [{
+            "id": "custom-4p",
+            "name": "Mortal Custom",
+            "player_count": 4,
+            "presets": ["TENHOU_4", "MAHJONG_SOUL_4"],
+        }],
+    }
+    body = request(
+        bot_id="custom-4p",
+        events=[{"kind": "DISCARD", "seat": 1, "tile": 0}],
+        actions=[{"type": "PASS"}],
+    ).model_dump(mode="json")
+    assert client.post("/v1/decisions", json={**body, "preset": "MAHJONG_SOUL_4"}).status_code == 200
+    assert client.post("/v1/decisions", json={**body, "preset": "WRC", "decision": 2}).status_code == 422
+
+    with pytest.raises(ValueError, match="invalid bot id"):
+        RegisteredBot(id="Bad Id", name="X", player_count=4, presets=("TENHOU_4",), backend=backend)
+    with pytest.raises(ValueError, match="do not match 3 players"):
+        RegisteredBot(id="bad-preset", name="X", player_count=3, presets=("TENHOU_4",), backend=backend)
+
+
+def test_mjai_subprocess_backend_lifecycle_reach_and_timeout():
+    bot_script = (
+        "import json, os, sys\n"
+        "seat = int(os.environ['AKAGI_PLAYER_ID'])\n"
+        "arg_seat = int(sys.argv[1])\n"
+        "assert seat == arg_seat\n"
+        "reach_next = False\n"
+        "for raw in sys.stdin:\n"
+        "    ev = json.loads(raw)\n"
+        "    t = ev['type']\n"
+        "    if t == 'reach':\n"
+        "        out = {'type': 'dahai', 'actor': seat, 'pai': '1m', 'tsumogiri': False}\n"
+        "    elif t == 'tsumo' and ev.get('can_act'):\n"
+        "        if not reach_next:\n"
+        "            reach_next = True\n"
+        "            out = {'type': 'reach', 'actor': seat}\n"
+        "        else:\n"
+        "            out = {'type': 'dahai', 'actor': seat, 'pai': '2m', 'tsumogiri': False}\n"
+        "    else:\n"
+        "        out = {'type': 'none'}\n"
+        "    sys.stdout.write(json.dumps(out) + '\\n')\n"
+        "    sys.stdout.flush()\n"
+    )
+    backend = MjaiSubprocessBackend(
+        "py-mjai",
+        [sys.executable, "-c", bot_script, "{seat}"],
+        timeout_seconds=3.0,
+        include_can_act=True,
+    )
+    service = DecisionService([
+        RegisteredBot(id="py-mjai", name="Python MJAI", player_count=4, presets=("TENHOU_4",), backend=backend)
+    ])
+
+    first = request(bot_id="py-mjai", actions=[{"type": "RIICHI", "tiles": [0]}])
+    assert service.decide(first).action_index == 0
+    key = first.table_id, first.session_id, first.seat, first.bot_id
+    first_proc = service.sessions[key].bot.proc
+    assert first_proc.poll() is None
+
+    second = request(
+        bot_id="py-mjai",
+        decision=2,
+        events=[
+            *first.events,
+            {"kind": "DISCARD", "seat": 0, "tile": 0, "riichi": True},
+            {"kind": "DRAW", "seat": 0, "tile": 52},
+        ],
+        actions=[{"type": "DISCARD", "tiles": [4]}],
+    )
+    assert service.decide(second).action_index == 0
+    assert service.sessions[key].bot.proc is first_proc
+
+    next_hand = request(bot_id="py-mjai", hand=1, decision=3, actions=[{"type": "RIICHI", "tiles": [0]}])
+    assert service.decide(next_hand).action_index == 0
+    assert first_proc.poll() is not None
+    second_proc = service.sessions[key].bot.proc
+    assert second_proc is not first_proc and second_proc.poll() is None
+
+    service.close()
+    assert second_proc.poll() is not None
+
+    slow_script = "import time; time.sleep(5)"
+    slow_backend = MjaiSubprocessBackend(
+        "slow-mjai", [sys.executable, "-c", slow_script], timeout_seconds=0.15
+    )
+    slow_service = DecisionService([
+        RegisteredBot(id="slow-mjai", name="Slow MJAI", player_count=4, presets=("TENHOU_4",), backend=slow_backend)
+    ])
+    with pytest.raises(DecisionError) as error:
+        slow_service.decide(request(bot_id="slow-mjai"))
+    assert error.value.status == 422
+    assert "timed out" in error.value.detail
+    assert slow_service.sessions == {}
