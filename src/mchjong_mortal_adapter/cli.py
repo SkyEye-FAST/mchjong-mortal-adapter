@@ -3,6 +3,7 @@
 import argparse
 import logging
 import os
+import sys
 from pathlib import Path
 
 import uvicorn
@@ -14,6 +15,17 @@ from .service import DecisionService
 
 LOGGER = logging.getLogger(__name__)
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def default_config_path() -> Path | None:
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "adapter.toml")
+    candidates.append(Path.cwd() / "adapter.toml")
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -35,13 +47,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             parser.error("--config cannot be combined with --mortal-checkout, --model-4p, --libriichi-4p-path, or --sanma-runtime")
         return args
 
+    if not any(four_args) and args.sanma_runtime is None:
+        discovered = default_config_path()
+        if discovered is not None:
+            args.config = discovered
+            return args
+        parser.error(
+            "at least one backend must be configured (--config, adjacent adapter.toml, 4p arguments, or --sanma-runtime)"
+        )
+
     args.host = args.host or "127.0.0.1"
     args.port = 8791 if args.port is None else args.port
     args.log_level = args.log_level or "info"
     if any(four_args) and not all(four_args):
         parser.error("--mortal-checkout, --model-4p, and --libriichi-4p-path must be provided together")
-    if not any(four_args) and args.sanma_runtime is None:
-        parser.error("at least one backend must be configured (--config, 4p arguments, or --sanma-runtime)")
     return args
 
 

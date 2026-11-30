@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+            ext: .zip
+            exe: mchjong-mortal-adapter.exe
+          - os: ubuntu-latest
+            target: linux-x64
+            ext: .tar.gz
+            exe: mchjong-mortal-adapter
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: '3.11'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install build and ONNX export dependencies
+        run: uv sync --locked --group build --group export
+
+      - name: Fetch and compile upstream runtimes
+        run: |
+          uv run python scripts/setup_runtime.py --runtime-dir build/runtime --mortal-checkout build/Mortal --config-out build/pt.toml
+
+      - name: Export 4p and 3p ONNX models
+        run: |
+          uv run --group export python scripts/export_onnx.py --players 4 --mortal-checkout build/Mortal --model build/runtime/akagi4/mortal.pth --libriichi-4p-path build/runtime/libriichi4 --output build/staged/models/mortal-4p.onnx
+          uv run --group export python scripts/export_onnx.py --players 3 --sanma-runtime build/runtime/akagi3 --output build/staged/models/mortal-3p.onnx
+
+      - name: Stage native extensions and release config
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/staged/libriichi4, build/staged/libriichi3p | Out-Null
+          Copy-Item -Recurse -Force build/runtime/libriichi4/* build/staged/libriichi4/
+          Get-ChildItem -Path build/runtime/akagi3 -Recurse -Include "libriichi3p*" | Copy-Item -Destination build/staged/libriichi3p/ -Force
+          @"
+          [server]
+          host = "127.0.0.1"
+          port = 8791
+          log_level = "info"
+          session_ttl_seconds = 1800
+
+          [[bots]]
+          id = "mortal-4p"
+          name = "Mortal 4P"
+          kind = "mortal-4p-onnx"
+          player_count = 4
+          presets = ["TENHOU_4"]
+          model_path = "runtime/models/mortal-4p.onnx"
+          libriichi_path = "runtime/libriichi4"
+
+          [[bots]]
+          id = "mortal-3p"
+          name = "Mortal 3P"
+          kind = "akagi-3p-onnx"
+          player_count = 3
+          presets = ["TENHOU_3"]
+          model_path = "runtime/models/mortal-3p.onnx"
+          libriichi_path = "runtime/libriichi3p"
+          "@ | Set-Content -Encoding UTF8 build/adapter.release.toml
+
+      - name: Build standalone executable bundle
+        run: |
+          uv run --group build python scripts/build_standalone.py --runtime-dir build/staged --config-file build/adapter.release.toml --archive
+
+      - name: Rename release archive
+        shell: pwsh
+        run: |
+          Move-Item -Force "dist/mchjong-mortal-adapter${{ matrix.ext }}" "dist/mchjong-mortal-adapter-${{ matrix.target }}${{ matrix.ext }}"
+
+      - name: Smoke test frozen executable over HTTP
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "dist/standalone/mchjong-mortal-adapter/${{ matrix.exe }}"
+          $proc = Start-Process -FilePath $exe -ArgumentList @("--port", "18791") -WorkingDirectory (Split-Path $exe) -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:18791/v1/health" -TimeoutSec 2
+                if ($health.bots -eq 2) { $ready = $true; break }
+              } catch {}
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $ready) { throw "Frozen executable did not become ready" }
+            uv run python -c @"
+          import httpx, uuid
+          assert httpx.get('http://127.0.0.1:18791/v1/bots', timeout=5).json()['bots']
+          for players in (4, 3):
+              hand = [0, 12, 24, 36, 48, 60, 72, 84, 96, 108, 112, 116, 120] if players == 4 else [0, 32, 36, 40, 48, 60, 72, 84, 88, 96, 108, 112, 116]
+              drawn = 124 if players == 4 else 128
+              req = {
+                  'protocol_version': 1,
+                  'bot_id': 'mortal-4p' if players == 4 else 'mortal-3p',
+                  'preset': 'TENHOU_4' if players == 4 else 'TENHOU_3',
+                  'table_id': str(uuid.UUID(int=players)),
+                  'session_id': str(uuid.UUID(int=players + 10)),
+                  'hand_number': 0,
+                  'seat': 0,
+                  'player_count': players,
+                  'decision': 1,
+                  'opening': {
+                      'round': 0, 'dealer': 0, 'honba': 0, 'riichi_sticks': 0,
+                      'scores': [25000 if players == 4 else 35000] * players,
+                      'hand': hand, 'dora_marker': 132,
+                  },
+                  'events': [{'kind': 'DRAW', 'seat': 0, 'tile': drawn}],
+                  'legal_actions': [{'type': 'DISCARD', 'tiles': [t]} for t in [*hand, drawn]],
+                  'drawn_tile': drawn, 'focus': None, 'melds': [],
+              }
+              resp = httpx.post('http://127.0.0.1:18791/v1/decisions', json=req, timeout=10)
+              resp.raise_for_status()
+              idx = resp.json()['action_index']
+              assert 0 <= idx < len(req['legal_actions'])
+              print(f'Frozen HTTP smoke {players}p PASS: action_index={idx}')
+          "@
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mchjong-mortal-adapter-${{ matrix.target }}
+          path: dist/mchjong-mortal-adapter-${{ matrix.target }}${{ matrix.ext }}
+
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/mchjong-mortal-adapter-${{ matrix.target }}${{ matrix.ext }}

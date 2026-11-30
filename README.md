@@ -23,7 +23,36 @@ its platform-specific `libriichi3p` binary. Its four-slot mjai shape is handled
 at the adapter boundary. The two extensions have distinct Python module names;
 both stay loaded in the same process without replacing `sys.modules` entries.
 
-## Run locally
+## Run standalone or locally
+
+The default runtime uses **ONNX Runtime** (`onnxruntime`, no PyTorch or Git
+required at runtime) while optional `torch` / `export` extras support exporting
+`.pth` checkpoints or running PyTorch weights directly.
+
+### Pre-built standalone executable
+
+GitHub Releases (built by [`.github/workflows/release.yml`](.github/workflows/release.yml))
+bundle the frozen executable, `libriichi`, `libriichi3p`, exported ONNX models,
+and an `adapter.toml` using relative paths. Extract the archive and start the
+executable directly (it automatically discovers `adapter.toml` next to the
+executable or in the current working directory).
+
+To build the standalone bundle locally (Windows `.exe` / Linux binary + archive):
+
+```powershell
+uv sync --locked --group build
+uv run --group build python scripts\build_standalone.py --archive
+```
+
+Export `.pth` checkpoints to `.onnx` (with automatic PyTorch vs ONNX numerical parity checks) via:
+
+```powershell
+uv sync --locked --group export
+uv run --group export python scripts\export_onnx.py --players 4 --mortal-checkout C:\Java\Mortal --model build\akagi4\mortal.pth --libriichi-4p-path build\libriichi4 --output build\mortal-4p.onnx
+uv run --group export python scripts\export_onnx.py --players 3 --sanma-runtime build\akagi3 --output build\mortal-3p.onnx
+```
+
+### Run from source
 
 Use Python 3.11, uv and a Rust toolchain for the official four-player extension.
 The following PowerShell commands keep checkouts, archives and extracted runtime

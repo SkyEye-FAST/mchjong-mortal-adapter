@@ -1,5 +1,6 @@
-# Example configuration for running mchjong-mortal-adapter as a standalone service:
-#   uv run mchjong-mortal-adapter --config adapter.example.toml
+# Example configuration for running mchjong-mortal-adapter as a standalone service.
+# Place this file next to the executable (or current directory) as `adapter.toml`,
+# or pass `--config path/to/adapter.toml`.
 
 [server]
 host = "127.0.0.1"
@@ -9,25 +10,36 @@ session_ttl_seconds = 1800
 # Optional Bearer token for non-loopback deployments (or set MCHJONG_ADAPTER_AUTH_TOKEN):
 # auth_token = "replace-with-random-secret"
 
+# Default lightweight ONNX Runtime backends (no PyTorch or Git required at runtime):
 [[bots]]
 id = "mortal-4p"
 name = "Mortal 4P"
-kind = "mortal-4p"
+kind = "mortal-4p-onnx"
 player_count = 4
 presets = ["TENHOU_4"]
-mortal_checkout = "C:/Java/Mortal"
-model_path = "build/akagi4/mortal.pth"
-libriichi_path = "build/libriichi4"
-device = "cpu"
+model_path = "runtime/models/mortal-4p.onnx"
+libriichi_path = "runtime/libriichi4"
 
 [[bots]]
 id = "mortal-3p"
 name = "Mortal 3P"
-kind = "akagi-3p"
+kind = "akagi-3p-onnx"
 player_count = 3
 presets = ["TENHOU_3"]
-runtime_path = "build/akagi3"
-device = "cpu"
+model_path = "runtime/models/mortal-3p.onnx"
+libriichi_path = "runtime/libriichi3p"
+
+# Optional PyTorch backends (install with `uv sync --extra torch`):
+# [[bots]]
+# id = "mortal-4p-pt"
+# name = "Mortal 4P (PyTorch)"
+# kind = "mortal-4p"
+# player_count = 4
+# presets = ["TENHOU_4"]
+# mortal_checkout = "C:/Java/Mortal"
+# model_path = "build/akagi4/mortal.pth"
+# libriichi_path = "build/libriichi4"
+# device = "cpu"
 
 # Optional external mjai JSONL subprocess bot (Akagi/mjai.app style):
 # [[bots]]

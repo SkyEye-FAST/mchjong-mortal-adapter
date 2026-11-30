@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mchjong_mortal_adapter.api import create_app
-from mchjong_mortal_adapter.cli import parse_args
+from mchjong_mortal_adapter.cli import default_config_path, parse_args
 from mchjong_mortal_adapter.config import instantiate_bots, load_config
 from mchjong_mortal_adapter.contracts import PROTOCOL_VERSION
 from mchjong_mortal_adapter.service import DecisionService
@@ -212,3 +212,39 @@ def test_setup_runtime_helpers_and_toml_round_trip(tmp_path):
     cfg_path.write_text(toml_text, encoding="utf-8")
     loaded = load_config(cfg_path)
     assert [bot.id for bot in loaded.bots] == ["mortal-4p", "mortal-3p"]
+
+
+def test_default_config_path_discovers_adjacent_or_cwd_toml(monkeypatch, tmp_path):
+    cwd_dir = tmp_path / "cwd"
+    exe_dir = tmp_path / "exe"
+    cwd_dir.mkdir()
+    exe_dir.mkdir()
+    monkeypatch.chdir(cwd_dir)
+    monkeypatch.setattr(sys, "frozen", False, raising=False)
+    assert default_config_path() is None
+
+    cwd_cfg = cwd_dir / "adapter.toml"
+    cwd_cfg.write_text('[[bots]]\nid = "a"\nkind = "mjai-subprocess"\nplayer_count = 4\ncommand = ["echo"]\n')
+    assert default_config_path() == cwd_cfg
+    parsed = parse_args([])
+    assert parsed.config == cwd_cfg
+
+    exe_cfg = exe_dir / "adapter.toml"
+    exe_cfg.write_text('[[bots]]\nid = "b"\nkind = "mjai-subprocess"\nplayer_count = 4\ncommand = ["echo"]\n')
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe_dir / "mchjong-mortal-adapter.exe"))
+    assert default_config_path() == exe_cfg
+
+
+def test_build_standalone_pyinstaller_args_excludes_torch(tmp_path):
+    path = Path(__file__).resolve().parent.parent / "scripts" / "build_standalone.py"
+    spec = importlib.util.spec_from_file_location("build_standalone", path)
+    assert spec is not None and spec.loader is not None
+    build_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_mod)
+
+    args = build_mod.pyinstaller_args(dist_dir=tmp_path / "dist", work_dir=tmp_path / "work")
+    assert "--onedir" in args
+    assert "onnxruntime" in args
+    assert "torch" in args
+    assert args[-1].endswith("entrypoint.py")
