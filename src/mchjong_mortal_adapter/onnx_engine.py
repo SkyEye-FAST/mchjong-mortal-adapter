@@ -31,7 +31,6 @@ class OnnxMortalEngine:
 
     engine_type = "mortal"
     is_oracle = False
-    version = 4
     enable_quick_eval = True
     enable_rule_based_agari_guard = True
 
@@ -42,6 +41,7 @@ class OnnxMortalEngine:
         action_space: int,
         obs_channels: int,
         name: str,
+        version: int = 4,
         intra_op_threads: int = 1,
     ):
         import onnxruntime as ort
@@ -71,6 +71,7 @@ class OnnxMortalEngine:
         self.input_name = input_meta.name
         self.output_name = output_meta.name
         self.name = name
+        self.version = version
 
     def react_batch(
         self,

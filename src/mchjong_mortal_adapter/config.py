@@ -13,12 +13,20 @@ from .backends import (
     FourPlayerBackend,
     MjaiSubprocessBackend,
     OnnxFourPlayerBackend,
+    OnnxSanmaV5Backend,
     OnnxThreePlayerBackend,
     RegisteredBot,
     ThreePlayerBackend,
 )
 
-BotKind = Literal["mortal-4p", "akagi-3p", "mortal-4p-onnx", "akagi-3p-onnx", "mjai-subprocess"]
+BotKind = Literal[
+    "mortal-4p",
+    "akagi-3p",
+    "mortal-4p-onnx",
+    "akagi-3p-onnx",
+    "mortal-3p-v5-onnx",
+    "mjai-subprocess",
+]
 LOG_LEVELS = frozenset({"debug", "info", "warning", "error"})
 
 
@@ -42,6 +50,7 @@ class BotEntry:
     model_path: Path | None = None
     libriichi_path: Path | None = None
     runtime_path: Path | None = None
+    module_name: str = "libriichi_sanma"
     device: str = "cpu"
     command: tuple[str, ...] = ()
     cwd: Path | None = None
@@ -121,9 +130,16 @@ def _parse_bot(raw: object, base_dir: Path, seen_ids: set[str]) -> BotEntry:
         raise ValueError(f"bots[{bot_id}].name must be 1..64 non-blank characters")
 
     kind = raw.get("kind")
-    if kind not in ("mortal-4p", "akagi-3p", "mortal-4p-onnx", "akagi-3p-onnx", "mjai-subprocess"):
+    if kind not in (
+        "mortal-4p",
+        "akagi-3p",
+        "mortal-4p-onnx",
+        "akagi-3p-onnx",
+        "mortal-3p-v5-onnx",
+        "mjai-subprocess",
+    ):
         raise ValueError(
-            f"bots[{bot_id}].kind must be 'mortal-4p', 'akagi-3p', 'mortal-4p-onnx', 'akagi-3p-onnx', or 'mjai-subprocess'"
+            f"bots[{bot_id}].kind must be 'mortal-4p', 'akagi-3p', 'mortal-4p-onnx', 'akagi-3p-onnx', 'mortal-3p-v5-onnx', or 'mjai-subprocess'"
         )
 
     if kind == "mortal-4p":
@@ -196,6 +212,26 @@ def _parse_bot(raw: object, base_dir: Path, seen_ids: set[str]) -> BotEntry:
             presets=presets,
             model_path=_resolve_path(base_dir, raw.get("model_path"), f"bots[{bot_id}].model_path"),
             libriichi_path=_resolve_path(base_dir, lib_raw, f"bots[{bot_id}].libriichi_path"),
+        )
+
+    if kind == "mortal-3p-v5-onnx":
+        player_count = raw.get("player_count", 3)
+        if player_count != 3:
+            raise ValueError(f"bots[{bot_id}] with kind 'mortal-3p-v5-onnx' requires player_count = 3")
+        presets = _parse_presets(raw.get("presets"), 3, bot_id)
+        lib_raw = raw.get("libriichi_path") if raw.get("libriichi_path") is not None else raw.get("runtime_path")
+        module_name = raw.get("module_name", "libriichi_sanma")
+        if not isinstance(module_name, str) or not module_name.strip():
+            raise ValueError(f"bots[{bot_id}].module_name must be a non-empty string")
+        return BotEntry(
+            id=bot_id,
+            name=name,
+            kind="mortal-3p-v5-onnx",
+            player_count=3,
+            presets=presets,
+            model_path=_resolve_path(base_dir, raw.get("model_path"), f"bots[{bot_id}].model_path"),
+            libriichi_path=_resolve_path(base_dir, lib_raw, f"bots[{bot_id}].libriichi_path"),
+            module_name=module_name.strip(),
         )
 
     player_count = raw.get("player_count")
@@ -275,6 +311,14 @@ def instantiate_bots(entries: Sequence[BotEntry]) -> list[RegisteredBot]:
                 entry.model_path,
                 entry.libriichi_path,
                 name=entry.id,
+            )
+        elif entry.kind == "mortal-3p-v5-onnx":
+            assert entry.model_path and entry.libriichi_path
+            backend = OnnxSanmaV5Backend(
+                entry.model_path,
+                entry.libriichi_path,
+                name=entry.id,
+                module_name=entry.module_name,
             )
         else:
             backend = MjaiSubprocessBackend(

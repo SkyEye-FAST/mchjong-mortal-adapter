@@ -29,6 +29,17 @@ presets = ["TENHOU_3"]
 model_path = "runtime/models/mortal-3p.onnx"
 libriichi_path = "runtime/libriichi3p"
 
+# Optional native Mateces/mortal-sanma v5 ONNX backend (780x34 obs, native 3-seat mjai):
+# [[bots]]
+# id = "mortal-3p-v5"
+# name = "Mortal 3P v5"
+# kind = "mortal-3p-v5-onnx"
+# player_count = 3
+# presets = ["TENHOU_3"]
+# model_path = "runtime/models/mortal-3p-v5.onnx"
+# libriichi_path = "runtime/libriichi_sanma"
+# module_name = "libriichi_sanma"
+
 # Optional PyTorch backends (install with `uv sync --extra torch`):
 # [[bots]]
 # id = "mortal-4p-pt"

@@ -40,6 +40,7 @@ def export_mortal_v4_to_onnx(
     obs_channels: int,
     action_space: int,
     output_path: Path,
+    version: int = 4,
     opset_version: int = 17,
 ) -> float:
     import torch
@@ -77,6 +78,7 @@ def export_mortal_v4_to_onnx(
         action_space=action_space,
         obs_channels=obs_channels,
         name="parity-check",
+        version=version,
     )
     onnx_actions, onnx_q_list, _, _ = onnx_engine.react_batch(
         [row for row in test_obs],
@@ -96,11 +98,14 @@ def export_mortal_v4_to_onnx(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--players", type=int, choices=[3, 4], required=True)
+    parser.add_argument("--version", type=int, choices=[4, 5], default=4)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--model", type=Path, help="Path to mortal.pth (defaults to <sanma-runtime>/mortal.pth for 3p)")
-    parser.add_argument("--mortal-checkout", type=Path, help="Official Mortal checkout (4p)")
-    parser.add_argument("--libriichi-4p-path", type=Path, help="Directory containing 4p libriichi extension (4p)")
-    parser.add_argument("--sanma-runtime", type=Path, help="Extracted Akagi release3p directory (3p)")
+    parser.add_argument("--model", type=Path, help="Path to mortal.pth (defaults to <sanma-runtime>/mortal.pth for 3p v4)")
+    parser.add_argument("--mortal-checkout", type=Path, help="Official Mortal or mortal-sanma checkout")
+    parser.add_argument("--libriichi-path", type=Path, help="Directory containing compiled libriichi extension")
+    parser.add_argument("--libriichi-4p-path", type=Path, help="Alias for --libriichi-path (4p)")
+    parser.add_argument("--module-name", default="libriichi", help="Python module name of the compiled extension")
+    parser.add_argument("--sanma-runtime", type=Path, help="Extracted Akagi release3p directory (3p v4)")
     return parser.parse_args(argv)
 
 
@@ -108,17 +113,31 @@ def main() -> None:
     import torch
 
     args = parse_args()
+    libriichi_dir = args.libriichi_path or args.libriichi_4p_path
     if args.players == 4:
-        if not (args.mortal_checkout and args.model and args.libriichi_4p_path):
-            raise SystemExit("--players 4 requires --mortal-checkout, --model, and --libriichi-4p-path")
-        lib_path = args.libriichi_4p_path.resolve(strict=True)
+        if args.version != 4:
+            raise SystemExit("--players 4 only supports --version 4")
+        if not (args.mortal_checkout and args.model and libriichi_dir):
+            raise SystemExit("--players 4 requires --mortal-checkout, --model, and --libriichi-path")
+        lib_path = libriichi_dir.resolve(strict=True)
         sys.path.insert(0, str(lib_path))
         model_mod = _load_source_module("_export_mortal4_model", args.mortal_checkout.resolve(strict=True) / "mortal" / "model.py")
         model_path = args.model.resolve(strict=True)
         obs_channels, action_space = 1012, 46
+    elif args.version == 5:
+        if not (args.mortal_checkout and args.model and libriichi_dir):
+            raise SystemExit("--players 3 --version 5 requires --mortal-checkout, --model, and --libriichi-path")
+        lib_path = libriichi_dir.resolve(strict=True)
+        sys.path.insert(0, str(lib_path))
+        if args.module_name != "libriichi":
+            import importlib
+            sys.modules["libriichi"] = importlib.import_module(args.module_name)
+        model_mod = _load_source_module("_export_sanma5_model", args.mortal_checkout.resolve(strict=True) / "mortal" / "model.py")
+        model_path = args.model.resolve(strict=True)
+        obs_channels, action_space = 780, 44
     else:
         if not args.sanma_runtime:
-            raise SystemExit("--players 3 requires --sanma-runtime")
+            raise SystemExit("--players 3 --version 4 requires --sanma-runtime")
         runtime = args.sanma_runtime.resolve(strict=True)
         sys.path.insert(0, str(runtime))
         model_mod = _load_source_module("_export_akagi3_model", runtime / "model.py")
@@ -127,8 +146,8 @@ def main() -> None:
 
     state = torch.load(model_path, weights_only=True, map_location="cpu")
     version = state["config"]["control"]["version"]
-    if version != 4:
-        raise ValueError(f"Expected Mortal version 4 checkpoint, got {version}")
+    if version != args.version:
+        raise ValueError(f"Expected Mortal version {args.version} checkpoint, got {version}")
     brain = model_mod.Brain(version=version, **state["config"]["resnet"]).eval()
     dqn = model_mod.DQN(version=version).eval()
     brain.load_state_dict(state["mortal"])
@@ -140,8 +159,9 @@ def main() -> None:
         obs_channels=obs_channels,
         action_space=action_space,
         output_path=args.output.resolve(),
+        version=version,
     )
-    print(f"Exported {args.players}p ONNX to {args.output.resolve()} (max_abs_diff={max_diff:.2e})")
+    print(f"Exported {args.players}p v{version} ONNX to {args.output.resolve()} (max_abs_diff={max_diff:.2e})")
 
 
 if __name__ == "__main__":

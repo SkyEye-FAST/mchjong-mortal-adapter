@@ -32,12 +32,13 @@ required at runtime) while optional `torch` / `export` extras support exporting
 ### Pre-built standalone executable
 
 GitHub Releases (built by [`.github/workflows/release.yml`](.github/workflows/release.yml))
-bundle the frozen executable, `libriichi`, `libriichi3p`, exported ONNX models,
-and an `adapter.toml` using relative paths. Extract the archive and start the
-executable directly (it automatically discovers `adapter.toml` next to the
-executable or in the current working directory).
+ship **only the weight-free standalone executable bundle** (no model weights or
+upstream native extensions are bundled). Extract the archive, place your own
+`libriichi` / `libriichi3p` extensions and exported `.onnx` weights under
+`runtime/`, and save your `adapter.toml` next to the executable (or in the
+current working directory)—it will be discovered automatically on startup.
 
-To build the standalone bundle locally (Windows `.exe` / Linux binary + archive):
+To build the weight-free standalone bundle locally (Windows `.exe` / Linux binary + archive):
 
 ```powershell
 uv sync --locked --group build
@@ -48,8 +49,10 @@ Export `.pth` checkpoints to `.onnx` (with automatic PyTorch vs ONNX numerical p
 
 ```powershell
 uv sync --locked --group export
-uv run --group export python scripts\export_onnx.py --players 4 --mortal-checkout C:\Java\Mortal --model build\akagi4\mortal.pth --libriichi-4p-path build\libriichi4 --output build\mortal-4p.onnx
+uv run --group export python scripts\export_onnx.py --players 4 --mortal-checkout C:\Java\Mortal --model build\akagi4\mortal.pth --libriichi-path build\libriichi4 --output build\mortal-4p.onnx
 uv run --group export python scripts\export_onnx.py --players 3 --sanma-runtime build\akagi3 --output build\mortal-3p.onnx
+# Native Mateces/mortal-sanma v5 (780x34 obs, configured with kind = "mortal-3p-v5-onnx"):
+uv run --group export python scripts\export_onnx.py --players 3 --version 5 --mortal-checkout R:\Java\mortal-sanma --model path\to\mortal.pth --libriichi-path path\to\libriichi_sanma --module-name libriichi_sanma --output build\mortal-3p-v5.onnx
 ```
 
 ### Run from source

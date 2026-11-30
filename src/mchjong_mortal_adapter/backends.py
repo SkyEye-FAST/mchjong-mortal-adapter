@@ -301,6 +301,55 @@ class OnnxThreePlayerBackend:
         return result, True
 
 
+class OnnxSanmaV5Backend:
+    """Three-player Mateces/mortal-sanma v5 ONNX inference (native 3-seat mjai)."""
+
+    def __init__(
+        self,
+        model_path: Path,
+        libriichi_path: Path,
+        *,
+        name: str = "mortal-3p",
+        module_name: str = "libriichi_sanma",
+    ):
+        self.name = name
+        libriichi_root = libriichi_path.resolve(strict=True)
+        ext_dir = _find_extension_dir(libriichi_root, module_name)
+        _import_path(ext_dir)
+        extension = importlib.import_module(module_name)
+        if not Path(extension.__file__).resolve().is_relative_to(libriichi_root):
+            raise ValueError(f"{module_name} was loaded from a different runtime")
+        consts = importlib.import_module(f"{module_name}.consts")
+        if consts.ACTION_SPACE != 44 or consts.obs_shape(5) != (780, 34):
+            raise ValueError("Sanma v5 runtime must use 44 actions and 780 observation channels")
+        self.Bot = importlib.import_module(f"{module_name}.mjai").Bot
+        self.engine = OnnxMortalEngine(
+            model_path,
+            action_space=44,
+            obs_channels=780,
+            name=name,
+            version=5,
+        )
+        self.version = 5
+        LOGGER.info(
+            "Loaded ONNX sanma v5 backend %s (model=%s, module=%s, dir=%s)",
+            self.name, model_path.resolve(), module_name, ext_dir,
+        )
+
+    def new_bot(self, seat: int) -> object:
+        return self.Bot(self.engine, seat)
+
+    def react(self, bot: object, event: dict, can_act: bool) -> dict | None:
+        result = bot.react(json.dumps(event, separators=(",", ":")), can_act=can_act)
+        return json.loads(result) if result is not None else None
+
+    def resolve_reach(self, bot: object, response: dict, seat: int) -> tuple[dict, bool]:
+        result = self.react(bot, {"type": "reach", "actor": seat}, True)
+        if result is None:
+            raise ValueError("sanma v5 Mortal did not choose a reach discard")
+        return result, True
+
+
 @dataclass
 class _SubprocessBot:
     proc: subprocess.Popen[str]

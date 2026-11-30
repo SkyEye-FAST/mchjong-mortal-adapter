@@ -5,7 +5,7 @@ from types import ModuleType, SimpleNamespace
 import numpy as np
 import pytest
 
-from mchjong_mortal_adapter.backends import OnnxFourPlayerBackend, OnnxThreePlayerBackend
+from mchjong_mortal_adapter.backends import OnnxFourPlayerBackend, OnnxSanmaV5Backend, OnnxThreePlayerBackend
 from mchjong_mortal_adapter.config import instantiate_bots, load_config
 from mchjong_mortal_adapter.onnx_engine import OnnxMortalEngine, dueling_q_values
 
@@ -170,3 +170,88 @@ libriichi_path = "lib3"
     registered = instantiate_bots(cfg.bots)
     assert [bot.id for bot in registered] == ["onnx-4p", "onnx-3p"]
     assert all(isinstance(bot.backend.engine, OnnxMortalEngine) for bot in registered)
+
+
+def test_onnx_sanma_v5_backend_native_3seat_and_config(monkeypatch, tmp_path):
+    model_v5 = tmp_path / "mortal3_v5.onnx"
+    model_v5.touch()
+    lib_sanma = tmp_path / "lib_sanma"
+    lib_sanma.mkdir()
+
+    class FakeSessionOptions:
+        intra_op_num_threads = 0
+        inter_op_num_threads = 0
+
+    class FakeSessionV5:
+        def __init__(self, path, sess_options=None, providers=None):
+            self.path = path
+
+        def get_inputs(self):
+            return [SimpleNamespace(name="obs", shape=["batch", 780, 34])]
+
+        def get_outputs(self):
+            return [SimpleNamespace(name="va", shape=["batch", 45])]
+
+        def run(self, output_names, feeds):
+            arr = feeds["obs"]
+            assert arr.shape[1:] == (780, 34)
+            out = np.zeros((arr.shape[0], 45), dtype=np.float32)
+            out[:, 1] = 2.0
+            return [out]
+
+    fake_ort = ModuleType("onnxruntime")
+    fake_ort.SessionOptions = FakeSessionOptions
+    fake_ort.InferenceSession = FakeSessionV5
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake_ort)
+
+    ext = ModuleType("libriichi_sanma")
+    ext.__file__ = str(lib_sanma / "libriichi_sanma.pyd")
+    consts = ModuleType("libriichi_sanma.consts")
+    consts.ACTION_SPACE = 44
+    consts.obs_shape = lambda version: (780, 34) if version == 5 else (1012, 34)
+
+    class FakeSanmaBot:
+        def __init__(self, engine, seat):
+            self.engine = engine
+            self.seat = seat
+            self.events = []
+
+        def react(self, line, can_act=True):
+            self.events.append((line, can_act))
+            return '{"type":"nukidora","actor":0,"pai":"N"}' if can_act else None
+
+    mjai_mod = ModuleType("libriichi_sanma.mjai")
+    mjai_mod.Bot = FakeSanmaBot
+    monkeypatch.setitem(sys.modules, "libriichi_sanma", ext)
+    monkeypatch.setitem(sys.modules, "libriichi_sanma.consts", consts)
+    monkeypatch.setitem(sys.modules, "libriichi_sanma.mjai", mjai_mod)
+
+    backend = OnnxSanmaV5Backend(model_v5, lib_sanma, name="sanma-v5")
+    assert backend.version == 5
+    bot = backend.new_bot(0)
+    assert bot.engine.version == 5
+    # Native 3-seat start_kyoku stays 3-slot (no 4-slot padding)
+    assert backend.react(bot, {"type": "start_kyoku", "scores": [35000, 35000, 35000], "tehais": [["?"] * 13] * 3}, False) is None
+    assert '"scores":[35000,35000,35000]' in bot.events[0][0]
+    resp = backend.react(bot, {"type": "tsumo", "actor": 0, "pai": "N"}, True)
+    assert resp == {"type": "nukidora", "actor": 0, "pai": "N"}
+
+    cfg_file = tmp_path / "v5.toml"
+    cfg_file.write_text(
+        """
+[[bots]]
+id = "sanma-v5"
+name = "Sanma V5"
+kind = "mortal-3p-v5-onnx"
+model_path = "mortal3_v5.onnx"
+libriichi_path = "lib_sanma"
+module_name = "libriichi_sanma"
+""",
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_file)
+    registered = instantiate_bots(cfg.bots)
+    assert len(registered) == 1
+    assert registered[0].id == "sanma-v5"
+    assert isinstance(registered[0].backend, OnnxSanmaV5Backend)
+    assert registered[0].backend.engine.version == 5
