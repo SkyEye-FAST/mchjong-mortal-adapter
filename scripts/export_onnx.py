@@ -4,9 +4,12 @@ import argparse
 import importlib.util
 import inspect
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
+
+from mchjong_mortal_adapter.backends import load_runtime_extension, runtime_import_path
 
 
 def _load_source_module(name: str, path: Path) -> object:
@@ -43,10 +46,18 @@ def export_mortal_v4_to_onnx(
     version: int = 4,
     opset_version: int = 17,
 ) -> float:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".{output_path.stem}-", dir=output_path.parent) as directory:
+        staged = Path(directory) / output_path.name
+        max_diff = _export_and_verify(brain, dqn, obs_channels, action_space, staged, version, opset_version)
+        staged.replace(output_path)
+    return max_diff
+
+
+def _export_and_verify(brain, dqn, obs_channels, action_space, output_path, version, opset_version):
     import torch
     from mchjong_mortal_adapter.onnx_engine import OnnxMortalEngine
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     wrapper = _make_wrapper_module(brain, dqn)
     dummy_obs = torch.zeros(1, obs_channels, 34, dtype=torch.float32)
 
@@ -57,8 +68,11 @@ def export_mortal_v4_to_onnx(
         "opset_version": opset_version,
         "do_constant_folding": True,
     }
-    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+    export_parameters = inspect.signature(torch.onnx.export).parameters
+    if "dynamo" in export_parameters:
         export_kwargs["dynamo"] = False
+    if "external_data" in export_parameters:
+        export_kwargs["external_data"] = False
 
     with torch.inference_mode():
         torch.onnx.export(wrapper, dummy_obs, str(output_path), **export_kwargs)
@@ -85,10 +99,11 @@ def export_mortal_v4_to_onnx(
         [row for row in test_masks],
     )
     onnx_q = np.asarray(onnx_q_list, dtype=np.float32)
-    finite_mask = np.isfinite(torch_q)
-    assert np.array_equal(finite_mask, np.isfinite(onnx_q)), "masked -inf positions diverged"
-    max_diff = float(np.max(np.abs(torch_q[finite_mask] - onnx_q[finite_mask])))
-    if max_diff >= 1e-4:
+    if (not np.isfinite(torch_q[test_masks]).all() or not np.isfinite(onnx_q[test_masks]).all()
+            or not np.isneginf(torch_q[~test_masks]).all() or not np.isneginf(onnx_q[~test_masks]).all()):
+        raise AssertionError("ONNX parity failed: expected finite legal values and -inf for masked actions")
+    max_diff = float(np.max(np.abs(torch_q[test_masks] - onnx_q[test_masks])))
+    if not max_diff < 1e-4:
         raise AssertionError(f"ONNX numerical parity failed: max_abs_diff={max_diff}")
     if onnx_actions != torch_actions:
         raise AssertionError(f"ONNX argmax mismatch: {onnx_actions} != {torch_actions}")
@@ -109,42 +124,54 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main() -> None:
-    import torch
-
-    args = parse_args()
+def _export_runtime(args):
     libriichi_dir = args.libriichi_path or args.libriichi_4p_path
     if args.players == 4:
         if args.version != 4:
             raise SystemExit("--players 4 only supports --version 4")
         if not (args.mortal_checkout and args.model and libriichi_dir):
             raise SystemExit("--players 4 requires --mortal-checkout, --model, and --libriichi-path")
-        lib_path = libriichi_dir.resolve(strict=True)
-        sys.path.insert(0, str(lib_path))
-        model_mod = _load_source_module("_export_mortal4_model", args.mortal_checkout.resolve(strict=True) / "mortal" / "model.py")
-        model_path = args.model.resolve(strict=True)
-        obs_channels, action_space = 1012, 46
+        return libriichi_dir, "libriichi", args.mortal_checkout / "mortal" / "model.py", args.model, 1012, 46
     elif args.version == 5:
         if not (args.mortal_checkout and args.model and libriichi_dir):
             raise SystemExit("--players 3 --version 5 requires --mortal-checkout, --model, and --libriichi-path")
-        lib_path = libriichi_dir.resolve(strict=True)
-        sys.path.insert(0, str(lib_path))
-        if args.module_name != "libriichi":
-            import importlib
-            sys.modules["libriichi"] = importlib.import_module(args.module_name)
-        model_mod = _load_source_module("_export_sanma5_model", args.mortal_checkout.resolve(strict=True) / "mortal" / "model.py")
-        model_path = args.model.resolve(strict=True)
-        obs_channels, action_space = 780, 44
+        return libriichi_dir, args.module_name, args.mortal_checkout / "mortal" / "model.py", args.model, 780, 44
     else:
         if not args.sanma_runtime:
             raise SystemExit("--players 3 --version 4 requires --sanma-runtime")
-        runtime = args.sanma_runtime.resolve(strict=True)
-        sys.path.insert(0, str(runtime))
-        model_mod = _load_source_module("_export_akagi3_model", runtime / "model.py")
-        model_path = (args.model or runtime / "mortal.pth").resolve(strict=True)
-        obs_channels, action_space = 775, 44
+        runtime = args.sanma_runtime
+        return runtime, "libriichi3p", runtime / "model.py", args.model or runtime / "mortal.pth", 775, 44
 
-    state = torch.load(model_path, weights_only=True, map_location="cpu")
+
+def _load_export_model(runtime: Path, module_name: str, source: Path):
+    roots = {module_name, "libriichi"}
+    with runtime_import_path(source.resolve(strict=True).parent):
+        previous = {key: value for key, value in sys.modules.copy().items() if key.split(".", 1)[0] in roots}
+        try:
+            for key in previous:
+                del sys.modules[key]
+            extension = load_runtime_extension(runtime, module_name)
+            if module_name not in ("libriichi", "libriichi3p"):
+                for key, value in sys.modules.copy().items():
+                    if key == module_name or key.startswith(module_name + "."):
+                        sys.modules["libriichi" + key[len(module_name):]] = value
+                sys.modules["libriichi"] = extension
+            return _load_source_module("_export_mortal_model", source)
+        finally:
+            for key in tuple(sys.modules):
+                if key.split(".", 1)[0] in roots:
+                    del sys.modules[key]
+            sys.modules.update(previous)
+
+
+def main() -> None:
+    import torch
+
+    args = parse_args()
+    runtime, module_name, source, model_path, obs_channels, action_space = _export_runtime(args)
+    model_mod = _load_export_model(runtime, module_name, source)
+
+    state = torch.load(model_path.resolve(strict=True), weights_only=True, map_location="cpu")
     version = state["config"]["control"]["version"]
     if version != args.version:
         raise ValueError(f"Expected Mortal version {args.version} checkpoint, got {version}")

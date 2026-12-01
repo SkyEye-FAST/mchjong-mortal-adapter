@@ -50,7 +50,10 @@ def event_lines(event: GameEvent, player_count: int) -> list[dict]:
     if kind == "RIICHI_ACCEPTED":
         return [{"type": "reach_accepted", "actor": actor}]
     if kind == "NUKI":
-        return [{"type": "nukidora", "actor": actor, "pai": face(_required(event.tile))}]
+        pai = face(_required(event.tile))
+        if player_count != 3 or pai != "N":
+            raise ValueError("North extraction requires a North tile at a three-player table")
+        return [{"type": "nukidora", "actor": actor, "pai": pai}]
     consumed = [face(tile) for tile in event.tiles]
     if kind == "CLOSED_KAN":
         if len(consumed) != 4:
@@ -90,6 +93,21 @@ def events_to_mjai(events: list[GameEvent], player_count: int) -> list[dict]:
     return lines
 
 
+def validate_action_tiles(request: DecisionRequest) -> None:
+    if request.focus is not None:
+        if not 0 <= request.focus.seat < request.player_count:
+            raise ValueError("focus seat is outside the table")
+        face(request.focus.tile)
+    if request.drawn_tile is not None:
+        face(request.drawn_tile)
+    for action in request.legal_actions:
+        for tile in action.tiles:
+            face(tile)
+    for meld in request.melds:
+        for tile in meld.tiles:
+            face(tile)
+
+
 def match_action(request: DecisionRequest, response: dict, reach: bool = False) -> int:
     kind = response.get("type")
     if reach and kind != "dahai":
@@ -117,6 +135,7 @@ def _matches(request: DecisionRequest, action: LegalAction, response: dict) -> b
     if kind in ("PASS", "ABORT_NINE"):
         return True
     if kind in ("RON", "TSUMO"):
+        # The server supplies the focus seat for discard, kan and North robbery.
         target = request.seat if kind == "TSUMO" else request.focus.seat if request.focus else None
         return response.get("target") == target
     if kind in ("DISCARD", "RIICHI", "ADDED_KAN", "NUKI"):

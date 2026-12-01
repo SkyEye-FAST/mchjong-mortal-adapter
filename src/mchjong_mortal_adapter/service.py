@@ -1,15 +1,16 @@
 """Long-lived model and isolated table/seat decision sessions."""
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from .backends import DEFAULT_PRESETS, BotBackend, RegisteredBot
+from .backends import DEFAULT_PRESETS, BackendUnavailable, BotBackend, RegisteredBot
 from .contracts import PROTOCOL_VERSION, DecisionRequest, DecisionResponse, GameEvent, Opening
-from .mjai import events_to_mjai, match_action, opening_event
+from .mjai import events_to_mjai, match_action, opening_event, validate_action_tiles
 
 LOGGER = logging.getLogger(__name__)
 
@@ -42,6 +43,7 @@ class _Session:
     bot: object | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     events: list[GameEvent] = field(default_factory=list)
+    mjai_history: list[dict] = field(default_factory=list)
     last_decision: int = -1
     last_request: DecisionRequest | None = None
     last_response: DecisionResponse | None = None
@@ -57,8 +59,8 @@ class DecisionService:
         *,
         session_ttl_seconds: float = SESSION_TTL_SECONDS,
     ):
-        if session_ttl_seconds <= 0:
-            raise ValueError("session_ttl_seconds must be positive")
+        if not math.isfinite(session_ttl_seconds) or session_ttl_seconds <= 0:
+            raise ValueError("session_ttl_seconds must be finite and positive")
         bots: dict[str, RegisteredBot] = {}
         if isinstance(backends, Mapping):
             for bot_id, entry in backends.items():
@@ -125,6 +127,12 @@ class DecisionService:
                 request.session_id, request.hand_number, request.seat, request.decision,
             )
             raise DecisionError(422, f"bot {request.bot_id} does not support preset {request.preset}")
+        try:
+            opening = opening_event(request)
+            validate_action_tiles(request)
+            history = events_to_mjai(request.events, request.player_count)
+        except ValueError as error:
+            raise DecisionError(422, str(error)) from error
         key = request.table_id, request.session_id, request.seat, request.bot_id
         while True:
             evicted: list[_Session] = []
@@ -146,10 +154,11 @@ class DecisionService:
                     if self.sessions.get(key) is not session:
                         continue
                     session.last_used = time.monotonic()
-                return self._decide_locked(request, backend, key, session)
+                return self._decide_locked(request, backend, key, session, opening, history)
 
     def _decide_locked(self, request: DecisionRequest, backend: BotBackend,
-                       key: tuple[UUID, UUID, int, str], session: _Session) -> DecisionResponse:
+                       key: tuple[UUID, UUID, int, str], session: _Session,
+                       opening: dict, history: list[dict]) -> DecisionResponse:
         started = time.monotonic()
         if request.hand_number > session.hand_number:
             _close_bot(backend, session.bot)
@@ -157,6 +166,7 @@ class DecisionService:
             session.hand_number = request.hand_number
             session.opening = request.opening
             session.events = []
+            session.mjai_history = []
             session.last_decision = -1
             session.last_request = None
             session.last_response = None
@@ -177,13 +187,17 @@ class DecisionService:
         if (request.opening != session.opening
                 or request.events[:len(session.events)] != session.events):
             raise DecisionError(409, "hand history changed within a session")
-        delta = request.events[len(session.events):]
-        if not delta:
+        if len(request.events) == len(session.events):
             raise DecisionError(409, "a new decision needs a new game event")
-        lines: list[dict] = []
+        consumed = len(session.mjai_history)
+        lines = history[consumed:]
         result: dict | None = None
         try:
-            lines = events_to_mjai(delta, request.player_count)
+            if session.bot is not None and history[:consumed] != session.mjai_history:
+                LOGGER.debug("Rebuilding %s bot after delayed kan dora changed replay order", request.bot_id)
+                _close_bot(backend, session.bot)
+                session.bot = None
+                session.pending_reach = False
             if session.bot is not None and session.pending_reach:
                 first_non_dora = next((idx for idx, line in enumerate(lines) if line["type"] != "dora"), None)
                 if (first_non_dora is not None
@@ -200,11 +214,11 @@ class DecisionService:
                     _close_bot(backend, session.bot)
                     session.bot = None
                     session.pending_reach = False
-                    lines = events_to_mjai(request.events, request.player_count)
             if session.bot is None:
+                lines = history
                 session.bot = backend.new_bot(request.seat)
                 backend.react(session.bot, {"type": "start_game", "id": request.seat}, False)
-                backend.react(session.bot, opening_event(request), False)
+                backend.react(session.bot, opening, False)
             if not lines:
                 raise ValueError("a new decision needs a new game event")
             for line_index, line in enumerate(lines):
@@ -240,8 +254,13 @@ class DecisionService:
                 request.hand_number, request.seat, request.decision, elapsed_ms,
                 error, result, lines[-4:], [(action.type, action.tiles) for action in request.legal_actions],
             )
-            raise DecisionError(422, str(error)) from error
+            if isinstance(error, TimeoutError):
+                raise DecisionError(504, "bot backend timed out") from error
+            if isinstance(error, BackendUnavailable):
+                raise DecisionError(503, "bot backend is unavailable") from error
+            raise DecisionError(502, "bot backend failed to produce a legal decision") from error
         session.events = list(request.events)
+        session.mjai_history = history
         session.last_decision = request.decision
         session.last_request = request
         session.last_response = answer

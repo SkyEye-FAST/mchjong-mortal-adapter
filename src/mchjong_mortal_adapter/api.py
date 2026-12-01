@@ -5,19 +5,21 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 
+from .config import BEARER_TOKEN, validate_auth_token
 from .contracts import PROTOCOL_VERSION, DecisionRequest, DecisionResponse
 from .service import DecisionError, DecisionService
 
 
 def create_app(service: DecisionService, *, auth_token: str | None = None) -> FastAPI:
-    expected_token = auth_token or None
+    expected_token = validate_auth_token(auth_token)
 
     def require_auth(authorization: str | None = Header(default=None)) -> None:
         if expected_token is None:
             return
         scheme, _, token = (authorization or "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(token, expected_token):
-            raise HTTPException(401, "unauthorized")
+        if (scheme.lower() != "bearer" or not BEARER_TOKEN.fullmatch(token)
+                or not hmac.compare_digest(token, expected_token)):
+            raise HTTPException(401, "unauthorized", headers={"WWW-Authenticate": "Bearer"})
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):

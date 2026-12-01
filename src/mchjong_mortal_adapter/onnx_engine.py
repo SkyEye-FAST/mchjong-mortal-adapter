@@ -46,6 +46,8 @@ class OnnxMortalEngine:
     ):
         import onnxruntime as ort
 
+        if obs_channels <= 0 or action_space <= 0:
+            raise ValueError("observation channels and action space must be positive")
         resolved = model_path.resolve(strict=True)
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = intra_op_threads
@@ -59,15 +61,18 @@ class OnnxMortalEngine:
         output_meta = self.session.get_outputs()[0]
         in_shape = input_meta.shape
         out_shape = output_meta.shape
-        if len(in_shape) >= 3:
-            if isinstance(in_shape[1], int) and in_shape[1] != obs_channels:
-                raise ValueError(f"ONNX model {resolved} expects {in_shape[1]} channels, expected {obs_channels}")
-            if isinstance(in_shape[2], int) and in_shape[2] != 34:
-                raise ValueError(f"ONNX model {resolved} expects width {in_shape[2]}, expected 34")
-        if len(out_shape) >= 2 and isinstance(out_shape[1], int) and out_shape[1] != 1 + action_space:
-            raise ValueError(
-                f"ONNX model {resolved} outputs {out_shape[1]} values, expected {1 + action_space}"
-            )
+        if in_shape is None or out_shape is None or len(in_shape) != 3 or len(out_shape) != 2:
+            raise ValueError(f"ONNX model {resolved} requires input rank 3 and output rank 2")
+        for axis, actual, expected in (
+            ("channels", in_shape[1], obs_channels), ("tile width", in_shape[2], 34),
+            ("output values", out_shape[1], 1 + action_space),
+        ):
+            if isinstance(actual, int) and actual != expected:
+                raise ValueError(f"ONNX model {resolved} declares {actual} {axis}, expected {expected}")
+        in_batch, out_batch = in_shape[0], out_shape[0]
+        fixed_batches = [dim for dim in (in_batch, out_batch) if isinstance(dim, int)]
+        if any(dim <= 0 for dim in fixed_batches) or len(set(fixed_batches)) > 1:
+            raise ValueError(f"ONNX model {resolved} has incompatible batch dimensions: {in_batch}, {out_batch}")
         self.input_name = input_meta.name
         self.output_name = output_meta.name
         self.name = name

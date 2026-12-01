@@ -1,13 +1,181 @@
+import importlib.util
 import math
 import sys
+from contextlib import nullcontext
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
 
+from mchjong_mortal_adapter import backends
 from mchjong_mortal_adapter.backends import OnnxFourPlayerBackend, OnnxSanmaV5Backend, OnnxThreePlayerBackend
 from mchjong_mortal_adapter.config import instantiate_bots, load_config
 from mchjong_mortal_adapter.onnx_engine import OnnxMortalEngine, dueling_q_values
+
+
+def load_export_script():
+    path = Path(__file__).resolve().parent.parent / "scripts" / "export_onnx.py"
+    spec = importlib.util.spec_from_file_location("export_onnx", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(("platform", "tag", "machine", "suffixes", "filename"), [
+    ("win32", "win-amd64", "AMD64", [".cp311-win_amd64.pyd", ".pyd"], "libriichi3p-3.11-win_amd64.pyd"),
+    ("win32", "win-amd64", "AMD64", [".cp311-win_amd64.pyd", ".pyd"], "libriichi3p-3.11-x86_64-pc-windows-msvc.pyd"),
+    ("linux", "linux-x86_64", "x86_64", [".cpython-311-x86_64-linux-gnu.so", ".so"], "libriichi3p.cpython-311-x86_64-linux-gnu.so"),
+])
+def test_find_exact_platform_and_python_abi(tmp_path, monkeypatch, platform, tag, machine, suffixes, filename):
+    monkeypatch.setattr(backends.sys, "platform", platform)
+    monkeypatch.setattr(backends.sysconfig, "get_platform", lambda: tag)
+    monkeypatch.setattr(backends.platform, "machine", lambda: machine)
+    monkeypatch.setattr(backends.importlib.machinery, "EXTENSION_SUFFIXES", suffixes)
+    nested = tmp_path / "libriichi"
+    nested.mkdir()
+    expected = nested / filename
+    expected.touch()
+    (tmp_path / f"libriichi3p{expected.suffix}").touch()
+    wrong = nested / f"libriichi3p-3.10-{tag}{expected.suffix}"
+    wrong.touch()
+    assert backends._find_extension(tmp_path, "libriichi3p") == expected
+    assert backends._find_extension(expected, "libriichi3p") == expected
+    with pytest.raises(ValueError, match="incompatible"):
+        backends._find_extension(wrong, "libriichi3p")
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_tagged_extension_loader_scopes_path_and_restores_failed_import(tmp_path, monkeypatch, fail):
+    module_name = "libriichi3p_test"
+    path = tmp_path / (module_name + backends.importlib.machinery.EXTENSION_SUFFIXES[0])
+    path.touch()
+    sentinel_child = ModuleType(f"{module_name}.consts")
+    monkeypatch.setitem(sys.modules, module_name, None)
+    monkeypatch.setitem(sys.modules, sentinel_child.__name__, sentinel_child)
+    original_path = sys.path[:]
+
+    class RecordingLoader:
+        def __init__(self, name, filename):
+            assert name == module_name and Path(filename) == path
+
+        def create_module(self, spec):
+            assert sys.path[0] == str(tmp_path)
+            return ModuleType(spec.name)
+
+        def exec_module(self, module):
+            assert sys.modules[module.__name__] is module
+            sys.modules[sentinel_child.__name__] = ModuleType(sentinel_child.__name__)
+            if fail:
+                raise ImportError("bad native initializer")
+
+    monkeypatch.setattr(backends.importlib.machinery, "ExtensionFileLoader", RecordingLoader)
+    if fail:
+        with pytest.raises(ImportError, match="bad native initializer"):
+            backends.load_runtime_extension(tmp_path, module_name)
+        assert sys.modules.get(module_name) is None
+        assert sys.modules[sentinel_child.__name__] is sentinel_child
+    else:
+        extension = backends.load_runtime_extension(tmp_path, module_name)
+        assert extension.__name__ == module_name
+        assert Path(extension.__file__) == path
+        assert sys.modules[module_name] is extension
+    assert sys.path == original_path
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_export_uses_sanma_alias_and_restores_existing_yonma_import(tmp_path, monkeypatch, fail):
+    export = load_export_script()
+    yonma, yonma_consts = ModuleType("libriichi"), ModuleType("libriichi.consts")
+    sanma, sanma_consts = ModuleType("libriichi_sanma_test"), ModuleType("libriichi_sanma_test.consts")
+    sanma_consts.ACTION_SPACE = 44
+    monkeypatch.setitem(sys.modules, yonma.__name__, yonma)
+    monkeypatch.setitem(sys.modules, yonma_consts.__name__, yonma_consts)
+
+    def load(runtime, name):
+        assert runtime == tmp_path and name == sanma.__name__
+        sys.modules[name] = sanma
+        sys.modules[sanma_consts.__name__] = sanma_consts
+        return sanma
+
+    monkeypatch.setattr(export, "load_runtime_extension", load)
+    source = tmp_path / "model.py"
+    source.write_text("from libriichi.consts import ACTION_SPACE\n" + ("raise RuntimeError('bad model')\n" if fail else ""), encoding="utf-8")
+    original_path = sys.path[:]
+    if fail:
+        with pytest.raises(RuntimeError, match="bad model"):
+            export._load_export_model(tmp_path, sanma.__name__, source)
+    else:
+        assert export._load_export_model(tmp_path, sanma.__name__, source).ACTION_SPACE == 44
+    assert sys.path == original_path
+    assert sys.modules[yonma.__name__] is yonma
+    assert sys.modules[yonma_consts.__name__] is yonma_consts
+    assert sanma.__name__ not in sys.modules
+    assert sanma_consts.__name__ not in sys.modules
+
+
+@pytest.mark.parametrize(("in_shape", "out_shape", "error"), [
+    (["batch", 780], ["batch", 45], "input rank 3"),
+    (["batch", 780, 34, 1], ["batch", 45], "input rank 3"),
+    (["batch", 780, 34], ["batch", 45, 1], "output rank 2"),
+    (["batch", 0, 34], ["batch", 45], "channels"),
+    (["batch", 780, 36], ["batch", 45], "tile width"),
+    (["batch", 780, 34], ["batch", 44], "output values"),
+    ([0, 780, 34], [0, 45], "batch dimensions"),
+    ([2, 780, 34], [3, 45], "batch dimensions"),
+])
+def test_onnx_rejects_invalid_model_shape(monkeypatch, tmp_path, in_shape, out_shape, error):
+    model = tmp_path / "model.onnx"
+    model.touch()
+    session = SimpleNamespace(
+        get_inputs=lambda: [SimpleNamespace(name="obs", shape=in_shape)],
+        get_outputs=lambda: [SimpleNamespace(name="va", shape=out_shape)],
+    )
+    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(SessionOptions=SimpleNamespace, InferenceSession=lambda *a, **kw: session))
+    with pytest.raises(ValueError, match=error):
+        OnnxMortalEngine(model, action_space=44, obs_channels=780, name="v5", version=5)
+
+
+def test_onnx_export_only_replaces_existing_model_after_parity(tmp_path, monkeypatch):
+    from mchjong_mortal_adapter import onnx_engine
+
+    export = load_export_script()
+    target = tmp_path / "model.onnx"
+    target.write_bytes(b"existing model")
+    staged_paths = []
+
+    def save(_wrapper, _obs, destination, **kwargs):
+        path = Path(destination)
+        assert path != target and path.parent.parent == target.parent
+        staged_paths.append(path)
+        path.write_bytes(b"new model")
+
+    torch = SimpleNamespace(onnx=SimpleNamespace(export=save), zeros=lambda *shape, dtype: np.zeros(shape, dtype=dtype), float32=np.float32,
+                            inference_mode=nullcontext, from_numpy=lambda array: array)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setattr(export, "_make_wrapper_module", lambda *args: object())
+    perturbation = [0.2]
+
+    class TestEngine:
+        def __init__(self, path, **kwargs):
+            assert path == staged_paths[-1] and path.read_bytes() == b"new model"
+
+        def react_batch(self, obs, masks):
+            q = np.where(masks, perturbation[0], -np.inf)
+            return q.argmax(axis=1).tolist(), q.tolist(), masks, []
+
+    monkeypatch.setattr(onnx_engine, "OnnxMortalEngine", TestEngine)
+    kwargs = {"brain": lambda obs: obs, "dqn": lambda _, masks: SimpleNamespace(numpy=lambda: np.where(masks, 0, -np.inf)),
+              "obs_channels": 780, "action_space": 44, "output_path": target, "version": 5}
+    with pytest.raises(AssertionError, match="numerical parity failed"):
+        export.export_mortal_v4_to_onnx(**kwargs)
+    assert target.read_bytes() == b"existing model"
+    assert list(tmp_path.iterdir()) == [target]
+    perturbation[0] = 0.0
+    assert export.export_mortal_v4_to_onnx(**kwargs) == 0.0
+    assert target.read_bytes() == b"new model"
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_dueling_q_values_4p_and_3p():

@@ -339,7 +339,8 @@ def test_full_4p_closed_kan_and_abort_nine():
     ) == 1
 
 
-def test_full_3p_sanma_nuki_robbing_north_and_multi_hand():
+def test_full_3p_adapter_nuki_robbing_north_and_multi_hand_with_scripted_backend():
+    # Scripted hora verifies the HTTP mapping. Native move generation is controlled by libriichi.
     backend = _RecordingBackend(
         "mortal-3p",
         [

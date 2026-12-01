@@ -25,9 +25,8 @@ both stay loaded in the same process without replacing `sys.modules` entries.
 
 ## Run standalone or locally
 
-The default runtime uses **ONNX Runtime** (`onnxruntime`, no PyTorch or Git
-required at runtime) while optional `torch` / `export` extras support exporting
-`.pth` checkpoints or running PyTorch weights directly.
+The default runtime uses **ONNX Runtime** (`onnxruntime`). Use `--extra torch`
+to run PyTorch backends or `--group export` to export `.pth` checkpoints.
 
 ### Pre-built standalone executable
 
@@ -38,11 +37,13 @@ upstream native extensions are bundled). Extract the archive, place your own
 `runtime/`, and save your `adapter.toml` next to the executable (or in the
 current working directory)—it will be discovered automatically on startup.
 
-To build the weight-free standalone bundle locally (Windows `.exe` / Linux binary + archive):
+Build the standalone bundle and verify its release archive locally. On Linux,
+substitute `.tar.gz` for `.zip` in the verification command.
 
 ```powershell
 uv sync --locked --group build
 uv run --group build python scripts\build_standalone.py --archive
+uv run python scripts\build_standalone.py --verify-archive dist\mchjong-mortal-adapter.zip
 ```
 
 Export `.pth` checkpoints to `.onnx` (with automatic PyTorch vs ONNX numerical parity checks) via:
@@ -57,10 +58,49 @@ uv run --group export python scripts\export_onnx.py --players 3 --version 5 --mo
 
 ### Training personal sanma v5 weights on Google Colab Pro
 
-To train your own `mortal-3p-v5` weights (`b40c192` on Colab Pro L4/A100 with
-Google Drive checkpoint resume and automatic `.onnx` export), open
-[`training/colab_sanma_v5_train.ipynb`](training/colab_sanma_v5_train.ipynb) in
-Colab (or launch a session with `colab new --gpu L4` / `A100` + `colab drivemount`).
+Open the notebook in Colab with a GPU and point `ADAPTER_DIR` at the checkout
+that supplied it. The notebook uses `b40c192` on L4/A100 and `b20c192` on T4.
+It builds the pinned `Mateces/mortal-sanma` revision
+`bf69bc320d6072bbeae2abfdc57bf876a5bab2e3` in its own checkout.
+[`training/colab_sanma_v5_train.ipynb`](training/colab_sanma_v5_train.ipynb)
+
+- Put Tenhou `.xml` or `.xml.gz` in Drive's `raw_logs/`, put converted mjai
+  `.json.gz` in `dataset/`, or set `FETCH_PHOENIX` to fetch `00b9` games. Raw
+  Tenhou JSON is unsupported. Fetches report requested, discovered, collected,
+  failed, and missing games. `STRICT_FETCH` requires the full requested count,
+  and `MIN_DATASET_GAMES` sets the overall corpus minimum.
+- A 90/10 split by unique game ID supplies disjoint GRP inputs. The corpus
+  manifest records game content hashes and keys both file indices and the GRP
+  checkpoint. GRP resumes up to `GRP_STEPS` and records completion with the
+  manifest and checkpoint hashes. Offline and online policies use separate
+  run directories keyed by the corpus, model, opponent, and training settings.
+  Rerunning the offline stage resumes the saved model and optimizer and starts
+  a fresh pass over the training split.
+- Set `BENCHMARK_CKPT` to a fixed trained v5 checkpoint and reuse the same
+  `EVAL_GAMES` for comparisons. The default seeded random opponent supports
+  pipeline checks. Export evaluates the final checkpoint and any periodic
+  best from the same run on the same seeds. It selects by `[6, 0, -9]` utility,
+  reports average rank, and uses lower average rank to break utility ties.
+  `ENABLE_AUGMENTATION` adds the pinned v5 pinzu/souzu swap to offline policy
+  training and preserves red fives.
+- The notebook patches both arena end conditions to 40,000 and uses the
+  35,000-point starting score and 105,000-point table total in statistics. The pinned
+  native state already shares four replacement draws across kan and kita. Its
+  `Nukidora` handler does not offer robbed-North ron. The scripted adapter test
+  verifies the HTTP `NUKI` event and the `RON` result against the supplied
+  focus and legal actions. Native move generation remains the extension's job.
+
+#### Build the deployment extension on the target host
+
+The Linux extension produced by Colab targets Colab's architecture and
+Python ABI. Build `libriichi_sanma` on the host that runs the adapter. Use the
+pinned checkout and the notebook's Rust patches, rename the `#[pymodule]`
+initialization function to `libriichi_sanma`, set `PYO3_PYTHON` to the target
+CPython 3.11 interpreter, and build the crate with `cargo build --manifest-path
+libriichi/Cargo.toml --locked --release --lib`. On Windows x64, copy the resulting `libriichi.dll`
+to `runtime/libriichi_sanma/libriichi_sanma.pyd`. On Linux, copy
+`liblibriichi.so` to `runtime/libriichi_sanma/libriichi_sanma.so`. A stable-ABI
+build still needs to match the target operating system and CPU architecture.
 
 ### Run from source
 
@@ -70,8 +110,12 @@ files in local paths outside the Git index:
 
 ```powershell
 uv run python scripts\setup_runtime.py --runtime-dir build --mortal-checkout C:\Java\Mortal --config-out adapter.toml
-uv run mchjong-mortal-adapter --config adapter.toml
+uv run --extra torch mchjong-mortal-adapter --config adapter.toml
 ```
+
+Setup keeps existing configs and extracted runtimes. Use `--force` to replace
+them. Start ONNX-only configurations with `uv run mchjong-mortal-adapter
+--config adapter.toml`.
 
 Or run the equivalent manual steps when preparing local checkouts outside Git:
 
@@ -87,7 +131,7 @@ Get-FileHash build\release4p.zip, build\release3p.zip -Algorithm SHA256
 Expand-Archive build\release4p.zip build\akagi4
 Expand-Archive build\release3p.zip build\akagi3
 uv sync --python 3.11
-uv run mchjong-mortal-adapter --mortal-checkout C:\Java\Mortal --model-4p build\akagi4\mortal.pth --libriichi-4p-path build\libriichi4 --sanma-runtime build\akagi3
+uv run --extra torch mchjong-mortal-adapter --mortal-checkout C:\Java\Mortal --model-4p build\akagi4\mortal.pth --libriichi-4p-path build\libriichi4 --sanma-runtime build\akagi3
 ```
 
 Compare both archive hashes with the table before extraction. For multi-bot
@@ -95,7 +139,8 @@ deployments or custom `mjai-subprocess` bots, start from
 [adapter.example.toml](adapter.example.toml) and pass `--config`. The service
 listens on `127.0.0.1:8791` by default; `--host`, `--port`, `--log-level`
 (`debug`, `info`, `warning`, `error`) and `--auth-token` (or
-`MCHJONG_ADAPTER_AUTH_TOKEN` / `server.auth_token`) override them. When
+`MCHJONG_ADAPTER_AUTH_TOKEN` / `server.auth_token`) override them. Use a nonempty
+ASCII bearer token with no whitespace. When
 `auth_token` is set, `/v1/bots` and `/v1/decisions` require
 `Authorization: Bearer <token>` while `/v1/health` remains open. You can serve
 four-player only (omit `--sanma-runtime`), three-player only (pass
@@ -103,7 +148,18 @@ four-player only (omit `--sanma-runtime`), three-player only (pass
 worker so each model loads once and all seat sessions share it. On other
 platforms, build the official `libriichi` extension for that Python interpreter
 and place it under `--libriichi-4p-path`; the Akagi bundle selects its matching
-`libriichi3p` binary from its `libriichi/` directory.
+`libriichi3p` binary for the current OS, architecture, and CPython version
+from the runtime directory or its `libriichi/` subdirectory.
+
+### External mjai subprocesses
+
+`mjai-subprocess` starts one child per seat hand. It sends one JSON object per
+stdin line and requires one flushed JSON object per line on stdout for each
+event, including `{"type":"none"}` when there is no action. Use a wrapper for an
+Akagi bot that expects arrays on stdin. Set `include_can_act = true` to attach
+that flag to each input object. With `cwd` omitted, the child starts in the
+directory containing `adapter.toml`. Bare executable names use normal PATH
+lookup, and a relative executable path resolves from the child's `cwd`.
 
 ## HTTP contract
 
@@ -156,9 +212,10 @@ consumes this response directly.
 Tile IDs use MChjong's physical convention: `kind * 4 + copy`, with bit `256`
 on a red five. `opening.hand` contains the acting seat's 13 tiles. The adapter
 hides the other hands in mjai. `round` is the zero-based hand number across
-winds. `events` is the complete chronological list since the opening; each
-request verifies the previous prefix and feeds only new events to its bot. The
-final new event must offer the current decision. `session_id` identifies one
+winds. `events` is the complete chronological list since the opening. Each
+request verifies the previous prefix and feeds new events to its bot. A delayed
+dora that changes previously consumed mjai order triggers a fresh bot and full
+replay. The final normalized event must offer the current decision. `session_id` identifies one
 table runtime; session state is keyed by `(table_id, session_id, seat, bot_id)`. Each
 session serializes its own requests while other sessions can infer concurrently.
 Idle session state is removed after 30 minutes when the service receives a request.
@@ -181,11 +238,13 @@ from tsumogiri.
 The adapter resolves Mortal's `reach` followed by `dahai` into one `RIICHI`
 choice, matches call source and consumed tiles, and handles kan selection and
 sanma north extraction. Identical physical copies with the same visible face
-choose the first server-issued matching index. An unavailable backend returns
-`503`; an incompatible protocol version returns `400`; an unsupported preset
-or illegal Mortal action returns `422`. A failed session is dropped so a later
-request can rebuild it from the full history. Repeated identical requests for
-the last decision return the cached answer.
+choose the first server-issued matching index. Invalid request data or an
+unsupported preset returns `422`. An incompatible protocol version returns
+`400`. A backend failure or invalid backend action returns `502`, an unavailable
+backend returns `503`, and a subprocess timeout returns `504`. Child stderr
+and local paths stay in server logs. A backend failure drops the session so the
+next request can rebuild from the full history. Repeated identical requests
+for the last decision return the cached answer.
 
 ## Verify
 
@@ -194,7 +253,7 @@ GitHub Actions uses Python 3.11, `uv sync --locked`, `uv run pytest -q` and
 explicit real-model smoke after installing the inputs above:
 
 ```powershell
-uv run python smoke\real_models.py --mortal-checkout C:\Java\Mortal --model-4p build\akagi4\mortal.pth --libriichi-4p-path build\libriichi4 --sanma-runtime build\akagi3
+uv run --extra torch python smoke\real_models.py --mortal-checkout C:\Java\Mortal --model-4p build\akagi4\mortal.pth --libriichi-4p-path build\libriichi4 --sanma-runtime build\akagi3
 ```
 
 The smoke loads both checkpoints and native extensions in one process, calls

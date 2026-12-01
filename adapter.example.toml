@@ -52,7 +52,8 @@ libriichi_path = "runtime/libriichi3p"
 # libriichi_path = "build/libriichi4"
 # device = "cpu"
 
-# Optional external mjai JSONL subprocess bot (Akagi/mjai.app style):
+# Optional external mjai subprocess. Send one JSON object per line and return
+# one flushed JSON object per line. Array-framed bots need a wrapper.
 # [[bots]]
 # id = "custom-mjai"
 # name = "Custom MJAI Bot"
@@ -60,6 +61,6 @@ libriichi_path = "runtime/libriichi3p"
 # player_count = 4
 # presets = ["TENHOU_4"]
 # command = ["python", "bot.py", "{seat}"]
-# cwd = "path/to/bot"
+# cwd = "path/to/bot"  # Omit to use the directory containing adapter.toml.
 # timeout_seconds = 15.0
 # include_can_act = false

@@ -10,7 +10,7 @@ import uvicorn
 
 from .api import create_app
 from .backends import BotBackend, FourPlayerBackend, ThreePlayerBackend
-from .config import instantiate_bots, load_config
+from .config import instantiate_bots, load_config, validate_auth_token
 from .service import DecisionService
 
 LOGGER = logging.getLogger(__name__)
@@ -66,12 +66,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    if args.config is not None:
-        config = load_config(args.config)
+    try:
+        cli_token = validate_auth_token(args.auth_token)
+        env_token = validate_auth_token(os.environ.get("MCHJONG_ADAPTER_AUTH_TOKEN"))
+        config = load_config(args.config) if args.config is not None else None
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    if config is not None:
         host = args.host or config.server.host
         port = args.port if args.port is not None else config.server.port
         log_level = args.log_level or config.server.log_level
-        auth_token = args.auth_token or config.server.auth_token or os.environ.get("MCHJONG_ADAPTER_AUTH_TOKEN") or None
+        auth_token = cli_token or config.server.auth_token or env_token
         logging.basicConfig(
             level=getattr(logging, log_level.upper()),
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -84,7 +89,7 @@ def main() -> None:
         host = args.host
         port = args.port
         log_level = args.log_level
-        auth_token = args.auth_token or os.environ.get("MCHJONG_ADAPTER_AUTH_TOKEN") or None
+        auth_token = cli_token or env_token
         logging.basicConfig(
             level=getattr(logging, log_level.upper()),
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",

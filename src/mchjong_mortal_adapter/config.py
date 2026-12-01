@@ -1,5 +1,7 @@
 """TOML configuration loader for standalone multi-bot adapter deployments."""
 
+import math
+import re
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -28,6 +30,15 @@ BotKind = Literal[
     "mjai-subprocess",
 ]
 LOG_LEVELS = frozenset({"debug", "info", "warning", "error"})
+BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
+
+
+def validate_auth_token(token: object) -> str | None:
+    if token is None:
+        return None
+    if not isinstance(token, str) or not BEARER_TOKEN.fullmatch(token):
+        raise ValueError("auth_token must be a nonempty ASCII bearer token")
+    return token
 
 
 @dataclass(frozen=True)
@@ -87,13 +98,9 @@ def _parse_server(raw: object) -> ServerConfig:
     if not isinstance(log_level, str) or log_level not in LOG_LEVELS:
         raise ValueError(f"server.log_level must be one of {sorted(LOG_LEVELS)}")
     ttl = raw.get("session_ttl_seconds", 1800.0)
-    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or ttl <= 0:
-        raise ValueError("server.session_ttl_seconds must be a positive number")
-    token = raw.get("auth_token")
-    if token is not None:
-        if not isinstance(token, str):
-            raise ValueError("server.auth_token must be a string")
-        token = token or None
+    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not math.isfinite(ttl) or ttl <= 0:
+        raise ValueError("server.session_ttl_seconds must be finite and positive")
+    token = validate_auth_token(raw.get("auth_token"))
     return ServerConfig(
         host=host,
         port=port,
@@ -242,13 +249,14 @@ def _parse_bot(raw: object, base_dir: Path, seen_ids: set[str]) -> BotEntry:
     if not isinstance(command, list) or not command or not all(isinstance(part, str) and part for part in command):
         raise ValueError(f"bots[{bot_id}].command must be a non-empty list of strings")
     cwd_raw = raw.get("cwd")
-    cwd = _resolve_path(base_dir, cwd_raw, f"bots[{bot_id}].cwd") if cwd_raw is not None else None
+    cwd = _resolve_path(base_dir, cwd_raw, f"bots[{bot_id}].cwd") if cwd_raw is not None else base_dir
     env_raw = raw.get("env", {})
     if not isinstance(env_raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env_raw.items()):
         raise ValueError(f"bots[{bot_id}].env must be a table of string values")
     timeout = raw.get("timeout_seconds", 15.0)
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
-        raise ValueError(f"bots[{bot_id}].timeout_seconds must be positive")
+    if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout) or timeout <= 0):
+        raise ValueError(f"bots[{bot_id}].timeout_seconds must be finite and positive")
     include_can_act = raw.get("include_can_act", False)
     if not isinstance(include_can_act, bool):
         raise ValueError(f"bots[{bot_id}].include_can_act must be a boolean")

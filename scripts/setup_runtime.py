@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -97,12 +98,31 @@ def _download_verified(url: str, destination: Path, expected_sha256: str) -> Non
     verify_sha256(destination, expected_sha256)
 
 
-def _extract_archive(archive: Path, target_dir: Path) -> None:
-    if target_dir.exists():
-        shutil.rmtree(target_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive) as zf:
-        zf.extractall(target_dir)
+def _extract_archive(archive: Path, target_dir: Path, *, force: bool) -> None:
+    if target_dir.exists() and not force:
+        print(f"Keeping existing runtime: {target_dir}")
+        return
+    with tempfile.TemporaryDirectory(prefix=f".{target_dir.name}-", dir=target_dir.parent) as work:
+        staged, previous = Path(work) / "staged", Path(work) / "previous"
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(staged)
+        if not staged.is_dir():
+            raise ValueError(f"Runtime archive is empty: {archive}")
+        if target_dir.exists():
+            if not force:
+                raise FileExistsError(target_dir)
+            target_dir.rename(previous)
+        try:
+            staged.rename(target_dir)
+        except OSError:
+            if previous.exists():
+                previous.rename(target_dir)
+            raise
+
+
+def launch_command(config_path: Path, *, requires_torch: bool) -> str:
+    extra = " --extra torch" if requires_torch else ""
+    return f'uv run{extra} mchjong-mortal-adapter --config "{config_path}"'
 
 
 def _ensure_mortal_checkout(checkout: Path) -> None:
@@ -134,11 +154,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--config-out", type=Path, default=Path("adapter.toml"))
     parser.add_argument("--skip-build", action="store_true",
                         help="Skip cloning/building official Mortal libriichi (3p-only or prebuilt 4p)")
+    parser.add_argument("--force", action="store_true", help="Replace the existing config and runtimes")
     return parser.parse_args(argv)
 
 
 def main() -> None:
     args = parse_args()
+    if args.config_out.exists() and not args.force:
+        print(f"Keeping existing config: {args.config_out.resolve()}; use --force to replace it")
+        return
     runtime_dir = args.runtime_dir.resolve()
     mortal_checkout = args.mortal_checkout.resolve() if args.mode in ("all", "4p") else None
     model_4p: Path | None = None
@@ -150,9 +174,11 @@ def main() -> None:
         archive4 = runtime_dir / "release4p.zip"
         akagi4 = runtime_dir / "akagi4"
         libriichi4 = runtime_dir / "libriichi4"
-        _download_verified(RELEASE_4P_URL, archive4, RELEASE_4P_SHA256)
-        _extract_archive(archive4, akagi4)
-        if not args.skip_build:
+        if args.force or not akagi4.exists():
+            _download_verified(RELEASE_4P_URL, archive4, RELEASE_4P_SHA256)
+        _extract_archive(archive4, akagi4, force=args.force)
+        _, binary_name = libriichi_binary_names()
+        if not args.skip_build and (args.force or not (libriichi4 / binary_name).is_file()):
             _ensure_mortal_checkout(mortal_checkout)
             _build_libriichi4(mortal_checkout, libriichi4)
         model_4p = akagi4 / "mortal.pth"
@@ -161,8 +187,9 @@ def main() -> None:
     if args.mode in ("all", "3p"):
         archive3 = runtime_dir / "release3p.zip"
         akagi3 = runtime_dir / "akagi3"
-        _download_verified(RELEASE_3P_URL, archive3, RELEASE_3P_SHA256)
-        _extract_archive(archive3, akagi3)
+        if args.force or not akagi3.exists():
+            _download_verified(RELEASE_3P_URL, archive3, RELEASE_3P_SHA256)
+        _extract_archive(archive3, akagi3, force=args.force)
         sanma_runtime = akagi3
 
     config_text = render_adapter_toml(
@@ -171,9 +198,16 @@ def main() -> None:
         libriichi_4p_path=libriichi_4p_path,
         sanma_runtime=sanma_runtime,
     )
-    args.config_out.write_text(config_text, encoding="utf-8")
+    if args.force:
+        with tempfile.TemporaryDirectory(prefix=".adapter-config-", dir=args.config_out.parent) as work:
+            staged = Path(work) / args.config_out.name
+            staged.write_text(config_text, encoding="utf-8")
+            staged.replace(args.config_out)
+    else:
+        with args.config_out.open("x", encoding="utf-8") as handle:
+            handle.write(config_text)
     print(f"Wrote {args.config_out.resolve()}")
-    print(f"Start service with: uv run mchjong-mortal-adapter --config {args.config_out}")
+    print(f"Start service with: {launch_command(args.config_out, requires_torch=True)}")
 
 
 if __name__ == "__main__":

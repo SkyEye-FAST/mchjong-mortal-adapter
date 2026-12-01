@@ -42,6 +42,9 @@ jobs:
         run: |
           Move-Item -Force "dist/mchjong-mortal-adapter${{ matrix.ext }}" "dist/mchjong-mortal-adapter-${{ matrix.target }}${{ matrix.ext }}"
 
+      - name: Verify archive has no model weights or external Mahjong binaries
+        run: uv run python scripts/build_standalone.py --verify-archive "dist/mchjong-mortal-adapter-${{ matrix.target }}${{ matrix.ext }}"
+
       - name: Smoke test weight-free frozen executable over HTTP
         shell: pwsh
         run: |
