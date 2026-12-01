@@ -440,31 +440,31 @@ def test_delayed_kan_dora_after_discard_precedes_dahai():
     assert [can_act for _, can_act in delta_fed] == [False, False, False, True]
 
 
-@pytest.mark.parametrize("already_has_dora", [False, True])
-def test_split_delayed_dora_http_rebuild_matches_unsplit_history(already_has_dora):
-    first_events = [{"kind": "DISCARD", "seat": 1, "tile": 0}]
-    if already_has_dora:
-        first_events.append({"kind": "DORA", "tile": 112})
-    complete = [*first_events, {"kind": "DORA", "tile": 116}, {"kind": "DRAW", "seat": 0, "tile": 52}]
-    discard = {"type": "dahai", "actor": 0, "pai": "1m", "tsumogiri": False}
-    split = FakeBackend([{"type": "none"}, discard])
-    whole = FakeBackend([discard])
-    closed = []
-    split.close_bot = closed.append
-    first = request(events=first_events, focus={"seat": 1, "tile": 0}, actions=[{"type": "PASS"}])
-    final = request(decision=2, events=complete)
-    with TestClient(create_app(DecisionService({split.name: (4, split)}))) as client:
-        assert client.post("/v1/decisions", json=first.model_dump(mode="json")).json()["action_index"] == 0
-        split_response = client.post("/v1/decisions", json=final.model_dump(mode="json"))
-        assert split_response.status_code == 200
-        assert closed == [split.bots[0]]
-    with TestClient(create_app(DecisionService({whole.name: (4, whole)}))) as client:
-        whole_response = client.post("/v1/decisions", json=final.model_dump(mode="json"))
-    assert whole_response.status_code == 200
-    assert split_response.json() == whole_response.json()
-    assert len(split.bots) == 2
-    assert split.bots[1]["events"] == whole.bots[0]["events"]
-    assert [event["type"] for event, _ in split.bots[1]["events"][-3:]] == ["dora", "dahai", "tsumo"]
+def test_split_delayed_dora_http_rebuild_matches_unsplit_history():
+    for already_has_dora in (False, True):
+        first_events = [{"kind": "DISCARD", "seat": 1, "tile": 0}]
+        if already_has_dora:
+            first_events.append({"kind": "DORA", "tile": 112})
+        complete = [*first_events, {"kind": "DORA", "tile": 116}, {"kind": "DRAW", "seat": 0, "tile": 52}]
+        discard = {"type": "dahai", "actor": 0, "pai": "1m", "tsumogiri": False}
+        split = FakeBackend([{"type": "none"}, discard])
+        whole = FakeBackend([discard])
+        closed = []
+        split.close_bot = closed.append
+        first = request(events=first_events, focus={"seat": 1, "tile": 0}, actions=[{"type": "PASS"}])
+        final = request(decision=2, events=complete)
+        with TestClient(create_app(DecisionService({split.name: (4, split)}))) as client:
+            assert client.post("/v1/decisions", json=first.model_dump(mode="json")).json()["action_index"] == 0
+            split_response = client.post("/v1/decisions", json=final.model_dump(mode="json"))
+            assert split_response.status_code == 200
+            assert closed == [split.bots[0]]
+        with TestClient(create_app(DecisionService({whole.name: (4, whole)}))) as client:
+            whole_response = client.post("/v1/decisions", json=final.model_dump(mode="json"))
+        assert whole_response.status_code == 200
+        assert split_response.json() == whole_response.json()
+        assert len(split.bots) == 2
+        assert split.bots[1]["events"] == whole.bots[0]["events"]
+        assert [event["type"] for event, _ in split.bots[1]["events"][-3:]] == ["dora", "dahai", "tsumo"]
 
 
 def test_pending_reach_divergence_rebuilds_bot_from_history():
@@ -647,13 +647,7 @@ def test_http_invalid_client_event_is_422_without_starting_backend():
     assert backend.bots == []
 
 
-@pytest.mark.parametrize(("failure", "status", "detail"), [
-    ("exit", 502, "bot backend failed to produce a legal decision"),
-    ("invalid-json", 502, "bot backend failed to produce a legal decision"),
-    ("timeout", 504, "bot backend timed out"),
-    ("missing", 503, "bot backend is unavailable"),
-])
-def test_http_backend_failure_statuses_hide_stderr_and_paths(tmp_path, caplog, failure, status, detail):
+def test_http_backend_failure_statuses_hide_stderr_and_paths(tmp_path, caplog):
     private = str(tmp_path / "private-model")
     commands = {
         "exit": [sys.executable, "-c", f"import sys; sys.stdin.readline(); print({private!r}, file=sys.stderr, flush=True); sys.exit(9)"],
@@ -661,13 +655,21 @@ def test_http_backend_failure_statuses_hide_stderr_and_paths(tmp_path, caplog, f
         "timeout": [sys.executable, "-c", "import time; time.sleep(5)"],
         "missing": [private],
     }
-    backend = MjaiSubprocessBackend("external", commands[failure], timeout_seconds=0.2 if failure == "timeout" else 3)
-    service = DecisionService({backend.name: (4, backend)})
-    with TestClient(create_app(service)) as client:
-        response = client.post("/v1/decisions", json=request(bot_id="external").model_dump(mode="json"))
-    assert response.status_code == status
-    assert response.json() == {"detail": detail}
-    assert "private-model" not in response.text
-    if failure in ("exit", "invalid-json"):
-        assert "private-model" in caplog.text
-    assert service.sessions == {}
+    cases = [
+        ("exit", 502, "bot backend failed to produce a legal decision"),
+        ("invalid-json", 502, "bot backend failed to produce a legal decision"),
+        ("timeout", 504, "bot backend timed out"),
+        ("missing", 503, "bot backend is unavailable"),
+    ]
+    for failure, status, detail in cases:
+        caplog.clear()
+        backend = MjaiSubprocessBackend("external", commands[failure], timeout_seconds=0.2 if failure == "timeout" else 3)
+        service = DecisionService({backend.name: (4, backend)})
+        with TestClient(create_app(service)) as client:
+            response = client.post("/v1/decisions", json=request(bot_id="external").model_dump(mode="json"))
+        assert response.status_code == status
+        assert response.json() == {"detail": detail}
+        assert "private-model" not in response.text
+        if failure in ("exit", "invalid-json"):
+            assert "private-model" in caplog.text
+        assert service.sessions == {}

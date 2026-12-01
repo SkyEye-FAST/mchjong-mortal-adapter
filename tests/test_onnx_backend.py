@@ -23,118 +23,121 @@ def load_export_script():
     return module
 
 
-@pytest.mark.parametrize(("platform", "tag", "machine", "suffixes", "filename"), [
-    ("win32", "win-amd64", "AMD64", [".cp311-win_amd64.pyd", ".pyd"], "libriichi3p-3.11-win_amd64.pyd"),
-    ("win32", "win-amd64", "AMD64", [".cp311-win_amd64.pyd", ".pyd"], "libriichi3p-3.11-x86_64-pc-windows-msvc.pyd"),
-    ("linux", "linux-x86_64", "x86_64", [".cpython-311-x86_64-linux-gnu.so", ".so"], "libriichi3p.cpython-311-x86_64-linux-gnu.so"),
-])
-def test_find_exact_platform_and_python_abi(tmp_path, monkeypatch, platform, tag, machine, suffixes, filename):
-    monkeypatch.setattr(backends.sys, "platform", platform)
-    monkeypatch.setattr(backends.sysconfig, "get_platform", lambda: tag)
-    monkeypatch.setattr(backends.platform, "machine", lambda: machine)
-    monkeypatch.setattr(backends.importlib.machinery, "EXTENSION_SUFFIXES", suffixes)
-    nested = tmp_path / "libriichi"
-    nested.mkdir()
-    expected = nested / filename
-    expected.touch()
-    (tmp_path / f"libriichi3p{expected.suffix}").touch()
-    wrong = nested / f"libriichi3p-3.10-{tag}{expected.suffix}"
-    wrong.touch()
-    assert backends._find_extension(tmp_path, "libriichi3p") == expected
-    assert backends._find_extension(expected, "libriichi3p") == expected
-    with pytest.raises(ValueError, match="incompatible"):
-        backends._find_extension(wrong, "libriichi3p")
+def test_find_exact_platform_and_python_abi(tmp_path, monkeypatch):
+    cases = [
+        ("win32", "win-amd64", "AMD64", [".cp311-win_amd64.pyd", ".pyd"], "libriichi3p-3.11-win_amd64.pyd"),
+        ("win32", "win-amd64", "AMD64", [".cp311-win_amd64.pyd", ".pyd"], "libriichi3p-3.11-x86_64-pc-windows-msvc.pyd"),
+        ("linux", "linux-x86_64", "x86_64", [".cpython-311-x86_64-linux-gnu.so", ".so"], "libriichi3p.cpython-311-x86_64-linux-gnu.so"),
+    ]
+    for idx, (platform, tag, machine, suffixes, filename) in enumerate(cases):
+        monkeypatch.setattr(backends.sys, "platform", platform)
+        monkeypatch.setattr(backends.sysconfig, "get_platform", lambda t=tag: t)
+        monkeypatch.setattr(backends.platform, "machine", lambda m=machine: m)
+        monkeypatch.setattr(backends.importlib.machinery, "EXTENSION_SUFFIXES", suffixes)
+        case_dir = tmp_path / f"case-{idx}"
+        nested = case_dir / "libriichi"
+        nested.mkdir(parents=True)
+        expected = nested / filename
+        expected.touch()
+        (case_dir / f"libriichi3p{expected.suffix}").touch()
+        wrong = nested / f"libriichi3p-3.10-{tag}{expected.suffix}"
+        wrong.touch()
+        assert backends._find_extension(case_dir, "libriichi3p") == expected
+        assert backends._find_extension(expected, "libriichi3p") == expected
+        with pytest.raises(ValueError, match="incompatible"):
+            backends._find_extension(wrong, "libriichi3p")
 
 
-@pytest.mark.parametrize("fail", [False, True])
-def test_tagged_extension_loader_scopes_path_and_restores_failed_import(tmp_path, monkeypatch, fail):
-    module_name = "libriichi3p_test"
-    path = tmp_path / (module_name + backends.importlib.machinery.EXTENSION_SUFFIXES[0])
-    path.touch()
-    sentinel_child = ModuleType(f"{module_name}.consts")
-    monkeypatch.setitem(sys.modules, module_name, None)
-    monkeypatch.setitem(sys.modules, sentinel_child.__name__, sentinel_child)
-    original_path = sys.path[:]
+def test_tagged_extension_loader_scopes_path_and_restores_failed_import(tmp_path, monkeypatch):
+    for fail in (False, True):
+        module_name = f"libriichi3p_test_{fail}"
+        path = tmp_path / (module_name + backends.importlib.machinery.EXTENSION_SUFFIXES[0])
+        path.touch()
+        sentinel_child = ModuleType(f"{module_name}.consts")
+        monkeypatch.setitem(sys.modules, module_name, None)
+        monkeypatch.setitem(sys.modules, sentinel_child.__name__, sentinel_child)
+        original_path = sys.path[:]
 
-    class RecordingLoader:
-        def __init__(self, name, filename):
-            assert name == module_name and Path(filename) == path
+        class RecordingLoader:
+            def __init__(self, name, filename):
+                assert name == module_name and Path(filename) == path
 
-        def create_module(self, spec):
-            assert sys.path[0] == str(tmp_path)
-            return ModuleType(spec.name)
+            def create_module(self, spec):
+                assert sys.path[0] == str(tmp_path)
+                return ModuleType(spec.name)
 
-        def exec_module(self, module):
-            assert sys.modules[module.__name__] is module
-            sys.modules[sentinel_child.__name__] = ModuleType(sentinel_child.__name__)
-            if fail:
-                raise ImportError("bad native initializer")
+            def exec_module(self, module):
+                assert sys.modules[module.__name__] is module
+                sys.modules[sentinel_child.__name__] = ModuleType(sentinel_child.__name__)
+                if fail:
+                    raise ImportError("bad native initializer")
 
-    monkeypatch.setattr(backends.importlib.machinery, "ExtensionFileLoader", RecordingLoader)
-    if fail:
-        with pytest.raises(ImportError, match="bad native initializer"):
-            backends.load_runtime_extension(tmp_path, module_name)
-        assert sys.modules.get(module_name) is None
-        assert sys.modules[sentinel_child.__name__] is sentinel_child
-    else:
-        extension = backends.load_runtime_extension(tmp_path, module_name)
-        assert extension.__name__ == module_name
-        assert Path(extension.__file__) == path
-        assert sys.modules[module_name] is extension
-    assert sys.path == original_path
+        monkeypatch.setattr(backends.importlib.machinery, "ExtensionFileLoader", RecordingLoader)
+        if fail:
+            with pytest.raises(ImportError, match="bad native initializer"):
+                backends.load_runtime_extension(tmp_path, module_name)
+            assert sys.modules.get(module_name) is None
+            assert sys.modules[sentinel_child.__name__] is sentinel_child
+        else:
+            extension = backends.load_runtime_extension(tmp_path, module_name)
+            assert extension.__name__ == module_name
+            assert Path(extension.__file__) == path
+            assert sys.modules[module_name] is extension
+        assert sys.path == original_path
 
 
-@pytest.mark.parametrize("fail", [False, True])
-def test_export_uses_sanma_alias_and_restores_existing_yonma_import(tmp_path, monkeypatch, fail):
+def test_export_uses_sanma_alias_and_restores_existing_yonma_import(tmp_path, monkeypatch):
     export = load_export_script()
-    yonma, yonma_consts = ModuleType("libriichi"), ModuleType("libriichi.consts")
-    sanma, sanma_consts = ModuleType("libriichi_sanma_test"), ModuleType("libriichi_sanma_test.consts")
-    sanma_consts.ACTION_SPACE = 44
-    monkeypatch.setitem(sys.modules, yonma.__name__, yonma)
-    monkeypatch.setitem(sys.modules, yonma_consts.__name__, yonma_consts)
+    for fail in (False, True):
+        yonma, yonma_consts = ModuleType("libriichi"), ModuleType("libriichi.consts")
+        sanma, sanma_consts = ModuleType(f"libriichi_sanma_test_{fail}"), ModuleType(f"libriichi_sanma_test_{fail}.consts")
+        sanma_consts.ACTION_SPACE = 44
+        monkeypatch.setitem(sys.modules, yonma.__name__, yonma)
+        monkeypatch.setitem(sys.modules, yonma_consts.__name__, yonma_consts)
 
-    def load(runtime, name):
-        assert runtime == tmp_path and name == sanma.__name__
-        sys.modules[name] = sanma
-        sys.modules[sanma_consts.__name__] = sanma_consts
-        return sanma
+        def load(runtime, name, s=sanma, sc=sanma_consts):
+            assert runtime == tmp_path and name == s.__name__
+            sys.modules[name] = s
+            sys.modules[sc.__name__] = sc
+            return s
 
-    monkeypatch.setattr(export, "load_runtime_extension", load)
-    source = tmp_path / "model.py"
-    source.write_text("from libriichi.consts import ACTION_SPACE\n" + ("raise RuntimeError('bad model')\n" if fail else ""), encoding="utf-8")
-    original_path = sys.path[:]
-    if fail:
-        with pytest.raises(RuntimeError, match="bad model"):
-            export._load_export_model(tmp_path, sanma.__name__, source)
-    else:
-        assert export._load_export_model(tmp_path, sanma.__name__, source).ACTION_SPACE == 44
-    assert sys.path == original_path
-    assert sys.modules[yonma.__name__] is yonma
-    assert sys.modules[yonma_consts.__name__] is yonma_consts
-    assert sanma.__name__ not in sys.modules
-    assert sanma_consts.__name__ not in sys.modules
+        monkeypatch.setattr(export, "load_runtime_extension", load)
+        source = tmp_path / f"model_{fail}.py"
+        source.write_text("from libriichi.consts import ACTION_SPACE\n" + ("raise RuntimeError('bad model')\n" if fail else ""), encoding="utf-8")
+        original_path = sys.path[:]
+        if fail:
+            with pytest.raises(RuntimeError, match="bad model"):
+                export._load_export_model(tmp_path, sanma.__name__, source)
+        else:
+            assert export._load_export_model(tmp_path, sanma.__name__, source).ACTION_SPACE == 44
+        assert sys.path == original_path
+        assert sys.modules[yonma.__name__] is yonma
+        assert sys.modules[yonma_consts.__name__] is yonma_consts
+        assert sanma.__name__ not in sys.modules
+        assert sanma_consts.__name__ not in sys.modules
 
 
-@pytest.mark.parametrize(("in_shape", "out_shape", "error"), [
-    (["batch", 780], ["batch", 45], "input rank 3"),
-    (["batch", 780, 34, 1], ["batch", 45], "input rank 3"),
-    (["batch", 780, 34], ["batch", 45, 1], "output rank 2"),
-    (["batch", 0, 34], ["batch", 45], "channels"),
-    (["batch", 780, 36], ["batch", 45], "tile width"),
-    (["batch", 780, 34], ["batch", 44], "output values"),
-    ([0, 780, 34], [0, 45], "batch dimensions"),
-    ([2, 780, 34], [3, 45], "batch dimensions"),
-])
-def test_onnx_rejects_invalid_model_shape(monkeypatch, tmp_path, in_shape, out_shape, error):
+def test_onnx_rejects_invalid_model_shape(monkeypatch, tmp_path):
     model = tmp_path / "model.onnx"
     model.touch()
-    session = SimpleNamespace(
-        get_inputs=lambda: [SimpleNamespace(name="obs", shape=in_shape)],
-        get_outputs=lambda: [SimpleNamespace(name="va", shape=out_shape)],
-    )
-    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(SessionOptions=SimpleNamespace, InferenceSession=lambda *a, **kw: session))
-    with pytest.raises(ValueError, match=error):
-        OnnxMortalEngine(model, action_space=44, obs_channels=780, name="v5", version=5)
+    cases = [
+        (["batch", 780], ["batch", 45], "input rank 3"),
+        (["batch", 780, 34, 1], ["batch", 45], "input rank 3"),
+        (["batch", 780, 34], ["batch", 45, 1], "output rank 2"),
+        (["batch", 0, 34], ["batch", 45], "channels"),
+        (["batch", 780, 36], ["batch", 45], "tile width"),
+        (["batch", 780, 34], ["batch", 44], "output values"),
+        ([0, 780, 34], [0, 45], "batch dimensions"),
+        ([2, 780, 34], [3, 45], "batch dimensions"),
+    ]
+    for in_shape, out_shape, error in cases:
+        session = SimpleNamespace(
+            get_inputs=lambda s=in_shape: [SimpleNamespace(name="obs", shape=s)],
+            get_outputs=lambda s=out_shape: [SimpleNamespace(name="va", shape=s)],
+        )
+        monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(SessionOptions=SimpleNamespace, InferenceSession=lambda *a, **kw: session))
+        with pytest.raises(ValueError, match=error):
+            OnnxMortalEngine(model, action_space=44, obs_channels=780, name="v5", version=5)
 
 
 def test_onnx_export_only_replaces_existing_model_after_parity(tmp_path, monkeypatch):

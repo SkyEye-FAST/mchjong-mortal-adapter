@@ -384,42 +384,43 @@ def test_subprocess_default_cwd_and_bare_executable(tmp_path, monkeypatch):
     assert instantiate_bots([bot])[0].backend.command == ("python", "bot.py")
 
 
-@pytest.mark.parametrize("value", ["+inf", "nan", "-inf", "0", "-1"])
-def test_config_rejects_nonpositive_or_nonfinite_bounds(tmp_path, value):
+def test_config_rejects_nonpositive_or_nonfinite_bounds(tmp_path):
     config = tmp_path / "adapter.toml"
-    config.write_text(f"[server]\nsession_ttl_seconds = {value}\n" + SUBPROCESS_CONFIG, encoding="utf-8")
-    with pytest.raises(ValueError, match="session_ttl_seconds.*finite and positive"):
-        load_config(config)
-    config.write_text(SUBPROCESS_CONFIG + f"timeout_seconds = {value}\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="timeout_seconds.*finite and positive"):
-        load_config(config)
+    for value in ("+inf", "nan", "-inf", "0", "-1"):
+        config.write_text(f"[server]\nsession_ttl_seconds = {value}\n" + SUBPROCESS_CONFIG, encoding="utf-8")
+        with pytest.raises(ValueError, match="session_ttl_seconds.*finite and positive"):
+            load_config(config)
+        config.write_text(SUBPROCESS_CONFIG + f"timeout_seconds = {value}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="timeout_seconds.*finite and positive"):
+            load_config(config)
 
 
-@pytest.mark.parametrize("token", ["", " ", "secret token", "sëcret", "bad=token"])
-def test_token_is_checked_at_config_and_cli_startup(tmp_path, monkeypatch, token):
+def test_token_is_checked_at_config_and_cli_startup(tmp_path, monkeypatch):
     from mchjong_mortal_adapter import cli
 
     config = tmp_path / "adapter.toml"
-    config.write_text(f"[server]\nauth_token = {json.dumps(token)}\n" + SUBPROCESS_CONFIG, encoding="utf-8")
-    with pytest.raises(ValueError, match="nonempty ASCII bearer token"):
-        load_config(config)
-    monkeypatch.setattr(sys, "argv", ["adapter", "--config", str(config), "--auth-token", token])
-    with pytest.raises(SystemExit, match="nonempty ASCII bearer token"):
-        cli.main()
-    monkeypatch.setattr(sys, "argv", ["adapter", "--config", str(config)])
-    monkeypatch.setenv("MCHJONG_ADAPTER_AUTH_TOKEN", token)
-    with pytest.raises(SystemExit, match="nonempty ASCII bearer token"):
-        cli.main()
+    for token in ("", " ", "secret token", "sëcret", "bad=token"):
+        monkeypatch.delenv("MCHJONG_ADAPTER_AUTH_TOKEN", raising=False)
+        config.write_text(f"[server]\nauth_token = {json.dumps(token)}\n" + SUBPROCESS_CONFIG, encoding="utf-8")
+        with pytest.raises(ValueError, match="nonempty ASCII bearer token"):
+            load_config(config)
+        monkeypatch.setattr(sys, "argv", ["adapter", "--config", str(config), "--auth-token", token])
+        with pytest.raises(SystemExit, match="nonempty ASCII bearer token"):
+            cli.main()
+        monkeypatch.setattr(sys, "argv", ["adapter", "--config", str(config)])
+        monkeypatch.setenv("MCHJONG_ADAPTER_AUTH_TOKEN", token)
+        with pytest.raises(SystemExit, match="nonempty ASCII bearer token"):
+            cli.main()
 
 
-@pytest.mark.parametrize("authorization", [None, b"Basic secret", b"Bearer", b"Bearer  secret", b"Bearer s\xebcret"])
-def test_malformed_bearer_credentials_have_uniform_challenge(authorization):
+def test_malformed_bearer_credentials_have_uniform_challenge():
     client = TestClient(create_app(DecisionService({}), auth_token="secret"))
-    headers = [] if authorization is None else [(b"authorization", authorization)]
-    response = client.get("/v1/bots", headers=headers)
-    assert response.status_code == 401
-    assert response.headers["WWW-Authenticate"] == "Bearer"
-    assert response.json() == {"detail": "unauthorized"}
+    for authorization in (None, b"Basic secret", b"Bearer", b"Bearer  secret", b"Bearer s\xebcret"):
+        headers = [] if authorization is None else [(b"authorization", authorization)]
+        response = client.get("/v1/bots", headers=headers)
+        assert response.status_code == 401
+        assert response.headers["WWW-Authenticate"] == "Bearer"
+        assert response.json() == {"detail": "unauthorized"}
 
 
 def test_setup_runtime_rerun_preserves_existing_files_and_force_replaces(tmp_path, monkeypatch, capsys):
@@ -475,25 +476,20 @@ def test_force_extract_bad_zip_preserves_existing_runtime(tmp_path):
     assert existing.read_text(encoding="utf-8") == "original"
 
 
-@pytest.mark.parametrize("name", ["", ".", "..", "a..b", "../escape", r"..\escape", r"C:drive", "/root", "a/b", "CON"])
-def test_unsafe_bundle_name_never_deletes(tmp_path, monkeypatch, name):
+def test_unsafe_bundle_name_and_parent_cleanup_checks(tmp_path, monkeypatch):
     build = _load_module("scripts/build_standalone.py")
     deleted = []
     monkeypatch.setattr(build.shutil, "rmtree", deleted.append)
-    with pytest.raises(ValueError, match="safe filename"):
-        build._prepare_bundle_dir(tmp_path.resolve(), name)
+    for name in ("", ".", "..", "a..b", "../escape", r"..\escape", r"C:drive", "/root", "a/b", "CON"):
+        with pytest.raises(ValueError, match="safe filename"):
+            build._prepare_bundle_dir(tmp_path.resolve(), name)
     assert deleted == []
 
-
-def test_bundle_cleanup_checks_resolved_parent(tmp_path, monkeypatch):
-    build = _load_module("scripts/build_standalone.py")
     output = tmp_path / "output"
     output.mkdir()
     target = output / "adapter"
     target.mkdir()
     original_resolve = Path.resolve
-    deleted = []
-    monkeypatch.setattr(build.shutil, "rmtree", deleted.append)
     monkeypatch.setattr(Path, "resolve", lambda self, *args, **kwargs: tmp_path if self == target else original_resolve(self, *args, **kwargs))
     with pytest.raises(ValueError, match="direct, non-symlink child"):
         build._prepare_bundle_dir(output, "adapter")
@@ -503,49 +499,46 @@ def test_bundle_cleanup_checks_resolved_parent(tmp_path, monkeypatch):
     assert deleted == [target.resolve()]
 
 
-@pytest.mark.parametrize("forbidden", ["net.onnx", "net.PTH", "policy.pt", "libriichi3p.pyd", "liblibriichi.so",
-                                       "mortal-v5", "extra.so", "disguised.data", "runtime-cache.zip"])
-def test_create_archive_rejects_models_and_native_payloads(tmp_path, forbidden):
+def test_create_archive_rejects_models_and_allows_runtime_libraries(tmp_path, monkeypatch):
     build = _load_module("scripts/build_standalone.py")
-    root = tmp_path / "adapter"
-    runtime = root / "runtime"
-    runtime.mkdir(parents=True)
-    (runtime / forbidden).write_bytes(b"\x7fELF" if forbidden == "disguised.data" else b"test")
-    with pytest.raises(ValueError, match="standalone archive"):
-        build._create_archive(root, tmp_path / "release")
-    assert not list(tmp_path.glob("release*"))
+    for forbidden in ("net.onnx", "net.PTH", "policy.pt", "libriichi3p.pyd", "liblibriichi.so",
+                      "mortal-v5", "extra.so", "disguised.data", "runtime-cache.zip"):
+        root = tmp_path / f"bad-{forbidden}"
+        runtime = root / "runtime"
+        runtime.mkdir(parents=True)
+        (runtime / forbidden).write_bytes(b"\x7fELF" if forbidden == "disguised.data" else b"test")
+        with pytest.raises(ValueError, match="standalone archive"):
+            build._create_archive(root, tmp_path / "release")
+        assert not list(tmp_path.glob("release*"))
 
-
-@pytest.mark.parametrize("platform,extension", [("win32", ".zip"), ("linux", ".tar.gz")])
-def test_archive_roundtrip_allows_only_expected_runtime_libraries(tmp_path, monkeypatch, platform, extension):
-    build = _load_module("scripts/build_standalone.py")
-    root = tmp_path / "adapter"
-    for filename in ("adapter.exe" if platform == "win32" else "adapter", "_internal/onnxruntime/capi/onnxruntime.dll",
-                     "_internal/numpy/_core/_multiarray_umath.pyd", "_internal/libpython3.11.so.1.0", "LICENSE"):
-        file = root / filename
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(b"test")
-    monkeypatch.setattr(build.sys, "platform", platform)
-    archive = build._create_archive(root, tmp_path / "release")
-    assert archive.name == "release" + extension
-    build.verify_archive(archive, "adapter")
-    sample = root / "_internal" / "onnxruntime" / "datasets" / "sigmoid.onnx"
-    sample.parent.mkdir()
-    sample.write_bytes(b"sample")
-    with pytest.raises(ValueError, match="forbidden artifact"):
-        build._create_archive(root, tmp_path / "release")
-    if platform == "win32":
-        with zipfile.ZipFile(archive, "a") as handle:
-            handle.write(sample, "adapter/_internal/onnxruntime/datasets/sigmoid.onnx")
-    else:
-        with tarfile.open(archive, "w:gz") as handle:
-            handle.add(sample, arcname="adapter/_internal/onnxruntime/datasets/sigmoid.onnx")
-    with pytest.raises(ValueError, match="forbidden artifact"):
+    for platform, extension in (("win32", ".zip"), ("linux", ".tar.gz")):
+        root = tmp_path / f"ok-{platform}" / "adapter"
+        for filename in ("adapter.exe" if platform == "win32" else "adapter", "_internal/onnxruntime/capi/onnxruntime.dll",
+                         "_internal/numpy/_core/_multiarray_umath.pyd", "_internal/libpython3.11.so.1.0", "LICENSE"):
+            file = root / filename
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"test")
+        monkeypatch.setattr(build.sys, "platform", platform)
+        archive = build._create_archive(root, tmp_path / f"release-{platform}")
+        assert archive.name == f"release-{platform}{extension}"
         build.verify_archive(archive, "adapter")
-    sample.unlink()
-    (root / "_internal" / "onnxruntime" / "capi" / "unrelated.so").touch()
-    with pytest.raises(ValueError, match="unrecognized native library"):
-        build._create_archive(root, tmp_path / "release")
+        sample = root / "_internal" / "onnxruntime" / "datasets" / "sigmoid.onnx"
+        sample.parent.mkdir()
+        sample.write_bytes(b"sample")
+        with pytest.raises(ValueError, match="forbidden artifact"):
+            build._create_archive(root, tmp_path / f"release-{platform}")
+        if platform == "win32":
+            with zipfile.ZipFile(archive, "a") as handle:
+                handle.write(sample, "adapter/_internal/onnxruntime/datasets/sigmoid.onnx")
+        else:
+            with tarfile.open(archive, "w:gz") as handle:
+                handle.add(sample, arcname="adapter/_internal/onnxruntime/datasets/sigmoid.onnx")
+        with pytest.raises(ValueError, match="forbidden artifact"):
+            build.verify_archive(archive, "adapter")
+        sample.unlink()
+        (root / "_internal" / "onnxruntime" / "capi" / "unrelated.so").touch()
+        with pytest.raises(ValueError, match="unrecognized native library"):
+            build._create_archive(root, tmp_path / f"release-{platform}")
 
 
 INIT_HANDS = (
@@ -563,21 +556,22 @@ def tenhou_game(body, *, rules=185, seed="0,0,0,0,0,108", scores="350,350,350,0"
 BANKRUPTCY = '<T79/><D79/><AGARI who="1" fromWho="0" sc="350,-480,350,480,350,0,0,0"/>'
 
 
-@pytest.mark.parametrize(("xml", "error"), [
-    (tenhou_game("<T79/><D79/>"), "missing final"),
-    (tenhou_game('<RYUUKYOKU sc="350,0,350,0,350,0,0,0"/>'), "no owari or terminal"),
-    (tenhou_game(BANKRUPTCY, rules=169), "GO type"),
-    (tenhou_game(BANKRUPTCY, rules=187), "GO type"),
-    (tenhou_game(BANKRUPTCY).replace('n3=""', 'n3="D"'), "fourth seat"),
-    (tenhou_game('<T79/><D79/><N who="1" m="4"/>' + BANKRUPTCY), "chi is unsupported"),
-    (tenhou_game(BANKRUPTCY, seed="3,0,0,0,0,108"), "sanma round index"),
-    (tenhou_game(BANKRUPTCY, dealer=3), "inactive Tenhou seat"),
-    (tenhou_game('<T79/><D79/><W80/>' + BANKRUPTCY), "unsupported Tenhou event"),
-])
-def test_tenhou_rejects_wrong_rules_or_incomplete_history(xml, error):
+def test_tenhou_rejects_wrong_rules_or_incomplete_history():
     conv = _load_module("training/tenhou_xml_to_sanma_mjai.py")
-    with pytest.raises(ValueError, match=error):
-        conv.convert_xml_to_mjai(xml)
+    cases = [
+        (tenhou_game("<T79/><D79/>"), "missing final"),
+        (tenhou_game('<RYUUKYOKU sc="350,0,350,0,350,0,0,0"/>'), "no owari or terminal"),
+        (tenhou_game(BANKRUPTCY, rules=169), "GO type"),
+        (tenhou_game(BANKRUPTCY, rules=187), "GO type"),
+        (tenhou_game(BANKRUPTCY).replace('n3=""', 'n3="D"'), "fourth seat"),
+        (tenhou_game('<T79/><D79/><N who="1" m="4"/>' + BANKRUPTCY), "chi is unsupported"),
+        (tenhou_game(BANKRUPTCY, seed="3,0,0,0,0,108"), "sanma round index"),
+        (tenhou_game(BANKRUPTCY, dealer=3), "inactive Tenhou seat"),
+        (tenhou_game('<T79/><D79/><W80/>' + BANKRUPTCY), "unsupported Tenhou event"),
+    ]
+    for xml, error in cases:
+        with pytest.raises(ValueError, match=error):
+            conv.convert_xml_to_mjai(xml)
 
 
 def test_tenhou_bankruptcy_and_open_meld_source_seat_and_physical_tile():
@@ -610,17 +604,17 @@ def test_tenhou_added_kan_matches_original_pon_source_and_delayed_dora():
         conv.convert_xml_to_mjai(tenhou_game(events.replace('m="49715"', 'm="49714"') + BANKRUPTCY))
 
 
-@pytest.mark.parametrize("settlement", ["460,26.0,290,-11.0,300,-15.0,0,0", "450,26.0,290,-11.0,300,-15.0,0,0"])
-def test_final_draw_reconciles_owari_and_riichi_stick(settlement):
+def test_final_draw_reconciles_owari_and_riichi_stick():
     conv = _load_module("training/tenhou_xml_to_sanma_mjai.py")
-    body = ('<U79/><REACH who="1" step="1"/><E79/><REACH who="1" step="2" ten="430,300,310,0"/>'
-            f'<RYUUKYOKU ba="0,1" sc="430,20,300,-10,310,-10,0,0" hai0="{INIT_HANDS.split(chr(34))[1]}" owari="{settlement}"/>')
-    game = tenhou_game(body, seed="6,0,0,0,0,108", scores="430,310,310,0", dealer=1)
-    events = conv.convert_xml_to_mjai(game)
-    assert events[1]["bakaze"] == "S" and events[1]["kyoku"] == 3 and events[1]["oya"] == 1
-    assert events[-3:] == [{"type": "ryukyoku", "deltas": [3000, -1000, -1000]}, {"type": "end_kyoku"}, {"type": "end_game"}]
-    with pytest.raises(ValueError, match="owari scores.*disagree"):
-        conv.convert_xml_to_mjai(game.replace(settlement, "470,27,290,-11,300,-16,0,0"))
+    for settlement in ("460,26.0,290,-11.0,300,-15.0,0,0", "450,26.0,290,-11.0,300,-15.0,0,0"):
+        body = ('<U79/><REACH who="1" step="1"/><E79/><REACH who="1" step="2" ten="430,300,310,0"/>'
+                f'<RYUUKYOKU ba="0,1" sc="430,20,300,-10,310,-10,0,0" hai0="{INIT_HANDS.split(chr(34))[1]}" owari="{settlement}"/>')
+        game = tenhou_game(body, seed="6,0,0,0,0,108", scores="430,310,310,0", dealer=1)
+        events = conv.convert_xml_to_mjai(game)
+        assert events[1]["bakaze"] == "S" and events[1]["kyoku"] == 3 and events[1]["oya"] == 1
+        assert events[-3:] == [{"type": "ryukyoku", "deltas": [3000, -1000, -1000]}, {"type": "end_kyoku"}, {"type": "end_game"}]
+        with pytest.raises(ValueError, match="owari scores.*disagree"):
+            conv.convert_xml_to_mjai(game.replace(settlement, "470,27,290,-11,300,-16,0,0"))
 
 
 def test_xml_gzip_fetch_parity_unique_paths_and_manifest(tmp_path, monkeypatch, capsys):
