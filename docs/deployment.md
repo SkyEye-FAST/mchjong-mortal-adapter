@@ -1,53 +1,63 @@
-# Deployment & Configuration Guide
+# Deployment and Configuration
 
-This guide covers deploying standalone release bundles, running from source,
-exporting checkpoints, and configuring `adapter.toml`.
+Deployments run either from pre-built standalone archives or directly from a Python 3.11 source checkout with `uv`. Both modes read the same `adapter.toml` configuration and load ONNX Runtime models by default.
 
-## Standalone Release Bundle (Recommended)
+## One-Line Installers
 
-Download the pre-built Windows (`.zip`) or Linux (`.tar.gz`) archive from GitHub
-Releases (built by [`.github/workflows/release.yml`](../.github/workflows/release.yml)),
-or create one locally using `scripts/build_standalone.py --archive`.
+Pre-built bundles target **`windows-x64`**, **`linux-x64`**, **`linux-arm64`**, and **`macos-arm64`**. On other platforms, install directly from source with `uv tool install git+https://github.com/SkyEye-FAST/mchjong-mortal-adapter.git`. Both installers verify `SHA256SUMS.txt` when published and keep your `adapter.toml` and `runtime/` folder intact across upgrades.
 
-Target directory layout:
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/SkyEye-FAST/mchjong-mortal-adapter/main/install.ps1 | iex
+```
+
+**Linux / macOS:**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SkyEye-FAST/mchjong-mortal-adapter/main/install.sh | sh
+```
+
+### Installer Environment Variables
+
+| Variable | Applies to | Description |
+| --- | --- | --- |
+| `MCHJONG_REPO` | All | GitHub repository `owner/repo` (defaults to `SkyEye-FAST/mchjong-mortal-adapter`) |
+| `MCHJONG_VERSION` | All | Release tag to install (defaults to `latest`) |
+| `MCHJONG_INSTALL_DIR` | All | Target directory (`%LOCALAPPDATA%\mchjong-mortal-adapter` on Windows, `${XDG_DATA_HOME:-~/.local/share}/mchjong-mortal-adapter` on Unix) |
+| `MCHJONG_BIN_DIR` | Linux / macOS | Launcher directory (defaults to `~/.local/bin`) |
+| `MCHJONG_ARCHIVE_URL` | All | Explicit archive URL or `file://` path instead of GitHub Releases |
+| `MCHJONG_SHA256` | All | Expected 64-hex SHA-256 digest (enforced even if `MCHJONG_NO_VERIFY=1`) |
+| `MCHJONG_NO_VERIFY` | All | Set to `1` to skip automatic `SHA256SUMS.txt` lookup |
+| `MCHJONG_NO_MODIFY_PATH` | Windows | Set to `1` to skip adding `MCHJONG_INSTALL_DIR` to User `PATH` |
+
+## Manual Standalone Layout
+
+If you extract a release archive yourself, place your config and runtime files alongside the executable:
 
 ```text
 mchjong-mortal-adapter/
-  mchjong-mortal-adapter.exe   # (or `mchjong-mortal-adapter` on Linux)
+  mchjong-mortal-adapter.exe   # (`mchjong-mortal-adapter` on Linux/macOS)
   adapter.toml                 # copy from adapter.example.toml and customize
   models/riichi/               # bundled sample ONNX models, metrics, LICENSE, NOTICE
-  runtime/                     # host native extensions and your ONNX weights
+  runtime/                     # host-compiled native extensions and your ONNX weights
 ```
 
-1. **Create configuration**: copy [`adapter.example.toml`](../adapter.example.toml)
-   to `adapter.toml` next to the executable (auto-discovered on startup, or pass
-   `--config path/to/adapter.toml`).
-2. **Place runtime assets**: put host-compiled native extensions (`libriichi`
-   for 4p, `libriichi3p` for 3p v4, or `libriichi_sanma` for 3p v5) and your
-   `.onnx` models under `runtime/` matching the paths in `adapter.toml`.
-3. **Start one worker process** (a single process loads each model once and
-   shares it safely across seats):
+1. Copy [`adapter.example.toml`](../adapter.example.toml) to `adapter.toml` next to the executable (discovered automatically on startup, or pass `--config`).
+2. Place compiled host extensions (`libriichi`, `libriichi3p`, or `libriichi_sanma` matching your OS, architecture, and CPython 3.11 ABI) and `.onnx` weights under `runtime/`.
+3. Keep the server running as a single Uvicorn worker process so loaded models stay shared in memory across tables rather than duplicated per worker:
 
    ```powershell
-   # Windows
    .\mchjong-mortal-adapter.exe --config .\adapter.toml --host 127.0.0.1 --port 8791
    ```
 
-   ```bash
-   # Linux
+   ```sh
    ./mchjong-mortal-adapter --config ./adapter.toml --host 127.0.0.1 --port 8791
    ```
 
-4. **Non-loopback security**: configure `server.auth_token`, pass
-   `--auth-token <token>`, or set `MCHJONG_ADAPTER_AUTH_TOKEN` to a nonempty
-   ASCII bearer token without whitespace (`[A-Za-z0-9._~+/-]+=*`). When set,
-   `/v1/bots` and `/v1/decisions` require `Authorization: Bearer <token>`,
-   while `/v1/health` remains open.
-5. **Check readiness**:
-   - `GET http://127.0.0.1:8791/v1/health` → `{"protocol_version":1,"status":"ready","bots":...}`
-   - `GET http://127.0.0.1:8791/v1/bots` → registered bot IDs, player counts, and presets.
+4. When binding beyond loopback, configure a nonempty ASCII bearer token (`[A-Za-z0-9._~+/-]+=*`) via `server.auth_token`, `--auth-token`, or `MCHJONG_ADAPTER_AUTH_TOKEN`. `/v1/health` remains unauthenticated while `/v1/bots` and `/v1/decisions` require `Authorization: Bearer <token>`.
 
-## Run from Source (`uv` + Python 3.11)
+## Running from Source (`uv` + Python 3.11)
 
 - **Default ONNX Runtime**:
 
@@ -63,15 +73,15 @@ mchjong-mortal-adapter/
   uv run --extra torch mchjong-mortal-adapter --config adapter.toml
   ```
 
-- **Automated setup helper** (keeps existing `adapter.toml` and runtimes unless `--force` is given):
+- **Setup helper** (`scripts/setup_runtime.py` preserves existing `adapter.toml` and runtimes unless `--force` is passed):
 
   ```powershell
   uv run python scripts\setup_runtime.py --runtime-dir runtime --mortal-checkout path\to\Mortal --config-out adapter.toml
   ```
 
-### Export PyTorch Checkpoints to ONNX
+### Exporting PyTorch Checkpoints to ONNX
 
-Use `scripts/export_onnx.py` (with automatic PyTorch vs ONNX numerical parity checks):
+`scripts/export_onnx.py` exports `.pth` checkpoints and checks PyTorch vs ONNX numerical parity automatically before writing the output file:
 
 ```powershell
 uv sync --locked --group export
@@ -80,19 +90,13 @@ uv run --group export python scripts\export_onnx.py --players 3 --sanma-runtime 
 uv run --group export python scripts\export_onnx.py --players 3 --version 5 --mortal-checkout path\to\mortal-sanma --model path\to\mortal.pth --libriichi-path path\to\libriichi_sanma --module-name libriichi_sanma --output runtime\models\mortal-3p-v5.onnx
 ```
 
-### Build `libriichi_sanma` for `mortal-3p-v5-onnx`
+### Building `libriichi_sanma` for `mortal-3p-v5-onnx`
 
-Rename the `#[pymodule]` entry function in your `Mateces/mortal-sanma` (`bf69bc32`) checkout to `libriichi_sanma`, set `PYO3_PYTHON` to your target CPython 3.11 interpreter, and run:
-
-```bash
-cargo build --manifest-path libriichi/Cargo.toml --locked --release --lib
-```
-
-Copy `target/release/libriichi.dll` to `runtime/libriichi_sanma/libriichi_sanma.pyd` on Windows, or `target/release/liblibriichi.so` to `runtime/libriichi_sanma/libriichi_sanma.so` on Linux.
+Compile `libriichi_sanma` on the target host so it matches your OS and CPython 3.11 ABI. In a `Mateces/mortal-sanma` (`bf69bc32`) checkout, rename the `#[pymodule]` entry function to `libriichi_sanma`, set `PYO3_PYTHON` to Python 3.11, run `cargo build --manifest-path libriichi/Cargo.toml --locked --release --lib`, and copy `libriichi.dll` to `runtime/libriichi_sanma/libriichi_sanma.pyd` (Windows) or `liblibriichi.so` to `runtime/libriichi_sanma/libriichi_sanma.so` (Linux).
 
 ## Configuration (`adapter.toml`)
 
-See [`adapter.example.toml`](../adapter.example.toml) for a complete annotated example.
+See [`adapter.example.toml`](../adapter.example.toml) for a full starting template.
 
 ### `[server]` options
 
@@ -104,7 +108,7 @@ See [`adapter.example.toml`](../adapter.example.toml) for a complete annotated e
 | `session_ttl_seconds` | `1800` | Idle session eviction timeout in seconds |
 | `auth_token` | unset | Optional ASCII Bearer token (`--auth-token` / `MCHJONG_ADAPTER_AUTH_TOKEN`) |
 
-### `[[bots]]` kinds
+### `[[bots]]` backend kinds
 
 | `kind` | Players | Required settings |
 | --- | --- | --- |
@@ -117,11 +121,11 @@ See [`adapter.example.toml`](../adapter.example.toml) for a complete annotated e
 
 ## Bundled Sample Models
 
-Standalone release archives include two lightweight Apache-2.0 ONNX policies under `models/riichi/`:
+Standalone archives bundle two lightweight Apache-2.0 example ONNX policies under `models/riichi/`:
 
 | Players | Model | Input `obs` | Output `logits` | Evaluation |
 | --- | --- | --- | --- | --- |
 | 3 | [`riichi-3p.onnx`](../models/riichi/riichi-3p.onnx) | `[N, 37, 27]` | `[N, 60]` | [Three-player results](../models/riichi/riichi-3p.json) |
 | 4 | [`riichi-4p.onnx`](../models/riichi/riichi-4p.onnx) | `[N, 39, 34]` | `[N, 82]` | [Four-player results](../models/riichi/riichi-4p.json) |
 
-These sample float32 graphs (opset 17) accept dynamic batch size `N` and output raw action logits in a compact channel-major native layout that is separate from the adapter's Mortal backends. See [`models/riichi/LICENSE`](../models/riichi/LICENSE) and [`models/riichi/NOTICE`](../models/riichi/NOTICE) for licensing and attribution details.
+Both graphs are float32 opset-17 models that accept dynamic batch size `N` in a compact channel-major native layout separate from Mortal backends. Licensing and attribution details live in [`models/riichi/LICENSE`](../models/riichi/LICENSE) and [`models/riichi/NOTICE`](../models/riichi/NOTICE).

@@ -1,40 +1,54 @@
 # MChjong Mortal Adapter
 
-A persistent local HTTP inference service for MChjong Riichi bots. It handles MChjong protocol translation, MJAI event normalization, and isolated per-seat sessions across 3-player and 4-player backends using ONNX Runtime (default), optional PyTorch, or external MJAI subprocesses.
+Local HTTP inference service for MChjong Riichi bots across 3-player and 4-player tables. A single process keeps configured ONNX Runtime (default), PyTorch, or `mjai-subprocess` backends loaded in memory while keeping each table seat isolated.
+
+## Installation
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/SkyEye-FAST/mchjong-mortal-adapter/main/install.ps1 | iex
+```
+
+**Linux / macOS:**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SkyEye-FAST/mchjong-mortal-adapter/main/install.sh | sh
+```
+
+**With `uv`:**
+
+```sh
+uv tool install git+https://github.com/SkyEye-FAST/mchjong-mortal-adapter.git
+```
+
+The standalone installers pick the matching platform release archive, verify its checksum when available, configure `PATH`, and preserve existing `adapter.toml` and `runtime/` files on upgrade.
 
 ## Quick Start
 
-### Standalone Bundle
-
-1. Download the Windows (`.zip`) or Linux (`.tar.gz`) bundle from [GitHub Releases](.github/workflows/release.yml) (or build it locally).
-2. Copy [`adapter.example.toml`](adapter.example.toml) to `adapter.toml` next to the executable and place your platform native extensions and `.onnx` weights under `runtime/`.
-3. Start the server:
-
-   ```powershell
-   .\mchjong-mortal-adapter.exe --config .\adapter.toml --port 8791
-   ```
-
-4. Check `GET http://127.0.0.1:8791/v1/health` → `{"protocol_version":1,"status":"ready","bots":...}`.
-
-### From Source (`uv` + Python 3.11)
+Copy [`adapter.example.toml`](adapter.example.toml) to `adapter.toml` beside the executable, place your host native extensions (`libriichi`, `libriichi3p`, or `libriichi_sanma`) and exported `.onnx` weights in `runtime/`, and start the server:
 
 ```powershell
-uv sync --locked
-uv run mchjong-mortal-adapter --config adapter.toml
+mchjong-mortal-adapter --config adapter.toml --port 8791
 ```
 
-## Sample Models (`models/riichi/`)
+Then confirm `/v1/health` reports ready:
 
-Standalone release archives include two lightweight Apache-2.0 sample ONNX policies (`riichi-3p.onnx` and `riichi-4p.onnx`) with evaluation metrics for reference use. See [`models/riichi/LICENSE`](models/riichi/LICENSE), [`models/riichi/NOTICE`](models/riichi/NOTICE), and [Bundled Sample Models](docs/deployment.md#bundled-sample-models).
+```sh
+curl http://127.0.0.1:8791/v1/health
+```
+
+## Sample Models
+
+Standalone releases bundle two lightweight Apache-2.0 sample ONNX policies (`models/riichi/riichi-3p.onnx` and `riichi-4p.onnx`) alongside evaluation summaries as example artifacts separate from Mortal checkpoints. See [`models/riichi/LICENSE`](models/riichi/LICENSE), [`models/riichi/NOTICE`](models/riichi/NOTICE), and [Bundled Sample Models](docs/deployment.md#bundled-sample-models).
 
 ## Documentation
 
-- [Deployment & Configuration Guide](docs/deployment.md) — standalone bundles, `adapter.toml`, source setup, ONNX export, and host native extension builds.
-- [HTTP API & Subprocess Protocol](docs/api.md) — `/v1/health`, `/v1/bots`, `/v1/decisions`, session lifecycle, error codes, and `mjai-subprocess`.
-- [Development & Packaging](docs/development.md) — tests, `uv build`, standalone archive creation/verification, and real-model smoke checks.
-- [`adapter.example.toml`](adapter.example.toml) — annotated sample configuration.
+- [Deployment and Configuration](docs/deployment.md) — installer options, manual layout, ONNX export, host extensions, and `adapter.toml`.
+- [HTTP API](docs/api.md) — endpoints, session replay, error codes, and `mjai-subprocess`.
+- [Development](docs/development.md) — unit tests, standalone archives, and real-model smoke checks.
+- [`adapter.example.toml`](adapter.example.toml) — annotated starting configuration.
 
 ## License
 
-- Adapter code: `AGPL-3.0-or-later` ([`LICENSE`](LICENSE)).
-- Bundled sample models in `models/riichi/`: `Apache-2.0` ([`models/riichi/LICENSE`](models/riichi/LICENSE)).
+The adapter is licensed under `AGPL-3.0-or-later` ([`LICENSE`](LICENSE)). Bundled policies under `models/riichi/` are licensed under `Apache-2.0`; external runtimes and user checkpoints keep their own licenses.

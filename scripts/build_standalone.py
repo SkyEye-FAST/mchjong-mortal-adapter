@@ -48,17 +48,20 @@ NATIVE_SUFFIXES = {".pyd", ".dll", ".so", ".dylib", ".exe", ".a", ".lib", ".node
 ARCHIVE_SUFFIXES = {".zip", ".tar", ".gz", ".xz", ".bz2", ".7z", ".rar", ".whl", ".npz"}
 SUPPORT_LIBRARIES = re.compile(
     r"(?:python\d+|vcruntime\d+(?:_\d+)?|msvcp\d+(?:_\w+)?|ucrtbase|api-ms-win-[\w-]+|"
-    r"lib(?:python[\d.]+|gcc_s|stdc\+\+|z|bz2|lzma|ffi|crypto|ssl|sqlite3|expat|uuid|"
-    r"gdbm(?:_compat)?|mpdec|ncursesw?|tinfo|readline|crypt|gomp|openblas[\w-]*|quadmath|gfortran)|"
-    r"lib(?:crypto|ssl)-\d+-x64|libffi-\d+)"
-    r"\.(?:dll|dylib|so(?:\.\d+)*)"
+    r"lib(?:python\d+(?:\.\d+)*|gcc_s|stdc\+\+|z|bz2|lzma|ffi|crypto|ssl|sqlite3|expat|uuid|"
+    r"gdbm(?:_compat)?|mpdec|ncursesw?|tinfo|readline|crypt|gomp|openblas[\w-]*|quadmath|gfortran|intl)|"
+    r"lib(?:crypto|ssl)-\d+-x64|libffi-\d+|intl)"
+    r"(?:\.\d+)*\.(?:dll|dylib|so(?:\.\d+)*)"
 )
 ONNX_LIBRARIES = re.compile(
-    r"(?:lib)?onnxruntime(?:_providers_shared|_pybind11_state(?:\.[\w-]+)?)?\.(?:dll|pyd|so(?:\.\d+)*)"
+    r"(?:lib)?onnxruntime(?:_providers_shared|_pybind11_state(?:\.[\w-]+)?)?(?:\.\d+)*\.(?:dll|dylib|pyd|so(?:\.\d+)*)"
+)
+ONNX_SHARED_LIBRARIES = re.compile(
+    r"libonnxruntime(?:_providers_shared)?(?:\.\d+)*\.(?:dylib|so(?:\.\d+)*)"
 )
 NUMPY_LIBRARIES = re.compile(
-    r"(?:lib(?:scipy_)?openblas[\w-]*|lib(?:gfortran|quadmath)(?:-[a-f0-9]+)?|msvcp\d+(?:-[a-f0-9]+)?)"
-    r"\.(?:dll|so(?:\.\d+)*)"
+    r"(?:lib(?:scipy_)?openblas[\w-]*|lib(?:gfortran|gcc_s|quadmath)(?:-[a-f0-9]+)*|msvcp\d+(?:-[a-f0-9]+)?)"
+    r"(?:\.\d+)*\.(?:dll|dylib|so(?:\.\d+)*)"
 )
 PACKAGE_EXTENSIONS = {
     ("numpy", "_core"): {"_multiarray_tests", "_multiarray_umath", "_simd", "_umath_tests",
@@ -72,7 +75,11 @@ PACKAGE_EXTENSIONS = {
     ("yaml",): {"_yaml"},
     ("charset_normalizer",): {"cd", "cd__mypyc", "md", "md__mypyc"},
 }
-EXECUTABLE_MAGIC = (b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe")
+EXECUTABLE_MAGIC = (
+    b"MZ", b"\x7fELF",
+    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca", b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+)
 
 
 def pyinstaller_args(
@@ -134,7 +141,10 @@ def _is_runtime_library(path: PurePosixPath) -> bool:
     name = path.name.lower()
     if parent == ("onnxruntime", "capi"):
         return ONNX_LIBRARIES.fullmatch(name) is not None
-    if parent in {(), ("numpy.libs",), ("numpy", ".libs")} and NUMPY_LIBRARIES.fullmatch(name):
+    # PyInstaller exposes package dependencies in _internal at runtime on Linux and macOS.
+    if not parent and ONNX_SHARED_LIBRARIES.fullmatch(name):
+        return True
+    if parent in {(), ("numpy.libs",), ("numpy", ".libs"), ("numpy", ".dylibs")} and NUMPY_LIBRARIES.fullmatch(name):
         return True
     if not parent and SUPPORT_LIBRARIES.fullmatch(name):
         return True
@@ -156,9 +166,14 @@ def _check_archive_file(path: PurePosixPath, bundle_name: str, header: bytes) ->
         return
     if name.startswith(("libriichi", "liblibriichi", "mortal")):
         raise ValueError(f"forbidden artifact in standalone archive: {path}")
-    if "datasets" in path.parts and "onnxruntime" in path.parts:
+    if {"onnxruntime", "datasets"}.issubset(part.lower() for part in path.parts):
         raise ValueError(f"forbidden ONNX Runtime sample data in standalone archive: {path}")
-    native = path.suffix.lower() in NATIVE_SUFFIXES or ".so." in name or header.startswith(EXECUTABLE_MAGIC)
+    native = (
+        path.suffix.lower() in NATIVE_SUFFIXES
+        or ".so." in name
+        or ".dylib." in name
+        or header.startswith(EXECUTABLE_MAGIC)
+    )
     if native and not _is_runtime_library(path):
         raise ValueError(f"unrecognized native library in standalone archive: {path}")
 

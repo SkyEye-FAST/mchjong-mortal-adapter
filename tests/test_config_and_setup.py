@@ -1,6 +1,8 @@
 import hashlib
 import importlib.util
 import json
+import shutil
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -391,13 +393,34 @@ def test_create_archive_rejects_models_and_allows_runtime_libraries(tmp_path, mo
             build._create_archive(root, tmp_path / "release")
         assert not list(tmp_path.glob("release*"))
 
-    for platform, extension in (("win32", ".zip"), ("linux", ".tar.gz")):
+    runtime_libraries = {
+        "win32": (
+            "_internal/onnxruntime/capi/onnxruntime.dll",
+            "_internal/numpy/_core/_multiarray_umath.pyd",
+        ),
+        "linux": (
+            "_internal/libpython3.11.so.1.0",
+            "_internal/libonnxruntime.so.1.32.0",
+            "_internal/onnxruntime/capi/onnxruntime_pybind11_state.cpython-311-aarch64-linux-gnu.so",
+            "_internal/numpy.libs/libgfortran-daac5196-038a5e3c.so.5.0.0",
+        ),
+        "darwin": (
+            "_internal/libpython3.11.dylib",
+            "_internal/libonnxruntime.1.20.1.dylib",
+            "_internal/onnxruntime/capi/libonnxruntime.1.20.1.dylib",
+            "_internal/numpy/.dylibs/libscipy_openblas64_.dylib",
+            "_internal/numpy/.dylibs/libgcc_s.1.1.dylib",
+        ),
+    }
+    for platform, extension in (("win32", ".zip"), ("linux", ".tar.gz"), ("darwin", ".tar.gz")):
         root = tmp_path / f"ok-{platform}" / "adapter"
-        for filename in ("adapter.exe" if platform == "win32" else "adapter", "_internal/onnxruntime/capi/onnxruntime.dll",
-                         "_internal/numpy/_core/_multiarray_umath.pyd", "_internal/libpython3.11.so.1.0", "LICENSE",
-                         "models/riichi/riichi-3p.onnx", "models/riichi/riichi-3p.json",
-                         "models/riichi/riichi-4p.onnx", "models/riichi/riichi-4p.json",
-                         "models/riichi/LICENSE", "models/riichi/NOTICE"):
+        filenames = (
+            "adapter.exe" if platform == "win32" else "adapter",
+            "LICENSE",
+            *runtime_libraries[platform],
+            *(f"models/riichi/{name}" for name in build.BUNDLED_MODEL_FILES),
+        )
+        for filename in filenames:
             file = root / filename
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b"test")
@@ -411,7 +434,7 @@ def test_create_archive_rejects_models_and_allows_runtime_libraries(tmp_path, mo
             build._create_archive(root, tmp_path / f"release-{platform}")
         extra_model.unlink()
         sample = root / "_internal" / "onnxruntime" / "datasets" / "sigmoid.onnx"
-        sample.parent.mkdir()
+        sample.parent.mkdir(parents=True)
         sample.write_bytes(b"sample")
         with pytest.raises(ValueError, match="forbidden artifact"):
             build._create_archive(root, tmp_path / f"release-{platform}")
@@ -424,6 +447,36 @@ def test_create_archive_rejects_models_and_allows_runtime_libraries(tmp_path, mo
         with pytest.raises(ValueError, match="forbidden artifact"):
             build.verify_archive(archive, "adapter")
         sample.unlink()
-        (root / "_internal" / "onnxruntime" / "capi" / "unrelated.so").touch()
+        native_name = "unrelated.1.dylib" if platform == "darwin" else "unrelated.so"
+        native = root / "_internal" / "onnxruntime" / "capi" / native_name
+        native.parent.mkdir(parents=True, exist_ok=True)
+        native.touch()
         with pytest.raises(ValueError, match="unrecognized native library"):
             build._create_archive(root, tmp_path / f"release-{platform}")
+        native.unlink()
+        if platform == "darwin":
+            (root / "disguised.data").write_bytes(b"\xca\xfe\xba\xbe")
+            with pytest.raises(ValueError, match="unrecognized native library"):
+                build._create_archive(root, tmp_path / f"release-{platform}")
+
+
+def test_installer_scripts_syntax_and_lf_endings():
+    root = Path(__file__).resolve().parent.parent
+    repo = b"SkyEye-FAST/mchjong-mortal-adapter"
+    shell = (root / "install.sh").read_bytes()
+    assert b"\r" not in shell
+    assert all(value in shell for value in (repo, b"linux-x64", b"linux-arm64", b"macos-arm64"))
+    powershell = root / "install.ps1"
+    script = powershell.read_bytes()
+    assert repo in script and b"windows-x64" in script
+    for executable in filter(None, (shutil.which("pwsh"), shutil.which("powershell"))):
+        parse = (
+            "$errors = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile("
+            "'install.ps1', [ref]$null, [ref]$errors); "
+            "if ($errors) { $errors | Write-Output; exit 1 }"
+        )
+        result = subprocess.run(
+            [executable, "-NoProfile", "-NonInteractive", "-Command", parse],
+            cwd=root, capture_output=True, text=True, timeout=15,
+        )
+        assert result.returncode == 0 and not result.stdout and not result.stderr, result
