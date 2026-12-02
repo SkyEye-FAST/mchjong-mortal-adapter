@@ -31,6 +31,19 @@ EXCLUDED_MODULES = (
     "onnxruntime.datasets",
 )
 MODEL_SUFFIXES = {".onnx", ".onnx_data", ".pth", ".pt", ".safetensors", ".ckpt"}
+BUNDLED_MODELS_DIR = REPO_ROOT / "models" / "riichi"
+BUNDLED_MODEL_FILES = (
+    "riichi-3p.onnx",
+    "riichi-3p.json",
+    "riichi-4p.onnx",
+    "riichi-4p.json",
+    "LICENSE",
+    "NOTICE",
+)
+ALLOWED_BUNDLED_ONNX = frozenset({
+    "models/riichi/riichi-3p.onnx",
+    "models/riichi/riichi-4p.onnx",
+})
 NATIVE_SUFFIXES = {".pyd", ".dll", ".so", ".dylib", ".exe", ".a", ".lib", ".node"}
 ARCHIVE_SUFFIXES = {".zip", ".tar", ".gz", ".xz", ".bz2", ".7z", ".rar", ".whl", ".npz"}
 SUPPORT_LIBRARIES = re.compile(
@@ -57,7 +70,7 @@ PACKAGE_EXTENSIONS = {
     ("pydantic_core",): {"_pydantic_core"},
     ("markupsafe",): {"_speedups"},
     ("yaml",): {"_yaml"},
-    ("charset_normalizer",): {"md", "md__mypyc"},
+    ("charset_normalizer",): {"cd", "cd__mypyc", "md", "md__mypyc"},
 }
 EXECUTABLE_MAGIC = (b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe")
 
@@ -133,7 +146,7 @@ def _is_runtime_library(path: PurePosixPath) -> bool:
 
 def _check_archive_file(path: PurePosixPath, bundle_name: str, header: bytes) -> None:
     name = path.name.lower()
-    if path.suffix.lower() in MODEL_SUFFIXES:
+    if path.suffix.lower() in MODEL_SUFFIXES and path.as_posix() not in ALLOWED_BUNDLED_ONNX:
         raise ValueError(f"forbidden artifact in standalone archive: {path}")
     if path.as_posix() != "_internal/base_library.zip" and (
         path.suffix.lower() in ARCHIVE_SUFFIXES or header.startswith(b"PK\x03\x04")
@@ -252,6 +265,10 @@ def main() -> None:
 
     shutil.copy2(REPO_ROOT / "LICENSE", bundle_dir / "LICENSE")
     shutil.copy2(REPO_ROOT / "adapter.example.toml", bundle_dir / "adapter.example.toml")
+    bundled_dest = bundle_dir / "models" / "riichi"
+    bundled_dest.mkdir(parents=True, exist_ok=True)
+    for filename in BUNDLED_MODEL_FILES:
+        shutil.copy2((BUNDLED_MODELS_DIR / filename).resolve(strict=True), bundled_dest / filename)
     if runtime_src is not None:
         shutil.copytree(runtime_src, bundle_dir / "runtime", dirs_exist_ok=True)
     if args.config_file is not None:

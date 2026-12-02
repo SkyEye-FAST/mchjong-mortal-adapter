@@ -5,8 +5,8 @@ inference loads `Brain`, `DQN`, `MortalEngine` and `libriichi.mjai.Bot` from
 [Equim-chan/Mortal](https://github.com/Equim-chan/Mortal). Three-player inference
 loads the external [Akagi-MjaiBot-Mortal](https://github.com/shinkuan/Akagi-MjaiBot-Mortal)
 `release3p` model code, checkpoint and `libriichi3p` extension. The adapter owns
-the MChjong API, mjai translation and independent table sessions; model code,
-extensions and weights remain outside the repository. The
+the MChjong API, mjai translation and independent table sessions. Its Mortal
+model code, extensions and checkpoints come from external runtimes. The
 [Mateces/mortal-sanma](https://github.com/Mateces/mortal-sanma) repository is a
 source and protocol reference for sanma.
 
@@ -22,6 +22,35 @@ the runtime inputs. The three-player backend uses the bundle's `model.py` and
 its platform-specific `libriichi3p` binary. Its four-slot mjai shape is handled
 at the adapter boundary. The two extensions have distinct Python module names;
 both stay loaded in the same process without replacing `sys.modules` entries.
+
+## Lightweight riichi models (ONNX)
+
+The three- and four-player policies are standalone float32 ONNX graphs
+(opset 17). They accept a dynamic batch size `N` and return raw action scores.
+
+| Players | Model | Input `obs` | Output `logits` | Evaluation |
+| --- | --- | --- | --- | --- |
+| 3 | [riichi-3p.onnx](models/riichi/riichi-3p.onnx) | `[N, 37, 27]` | `[N, 60]` | [Three-player results](models/riichi/riichi-3p.json) |
+| 4 | [riichi-4p.onnx](models/riichi/riichi-4p.onnx) | `[N, 39, 34]` | `[N, 82]` | [Four-player results](models/riichi/riichi-4p.json) |
+
+Inference requires the matching channel-major observation encoder and legal
+action decoder. The adapter's Mortal backends use a separate tensor layout.
+
+Training used an isolated Colab CPU runtime through `colab-cli`. The
+[trainer](training/tune_native_policy.py) fine-tunes the policy head on
+single-hand simulations. It evaluates the candidate against the baseline on
+matching wall seeds, rotating the candidate through every seat. The reports
+show net points per hand on a separate holdout and a 95% confidence interval
+computed across deals. The exporter verifies CPU ONNX Runtime logits against
+PyTorch before saving the results.
+
+Build the [simulator](training/native_tune_sim.rs) as `src/bin/native_tune_sim.rs`
+inside the matching runtime crate with `cargo build --locked --release
+--no-default-features --bin native_tune_sim`. Run the trainer once per player
+count with the simulator path, the runtime checkout and its corresponding
+folded baseline checkpoint. See the model [license](models/riichi/LICENSE) and
+[notice](models/riichi/NOTICE) for redistribution terms. Standalone release
+archives include `models/riichi/` alongside the executable.
 
 ## Run standalone or locally
 
@@ -261,5 +290,5 @@ The smoke loads both checkpoints and native extensions in one process, calls
 legal index for both player counts, then exercises four-player inference again
 after three-player inference. It is separate from the default pytest suite.
 
-This repository is licensed under AGPL-3.0-or-later. Upstream projects remain
-independent checkouts and release assets under their respective licenses.
+The adapter is licensed under AGPL-3.0-or-later. External runtimes and model
+exports carry their respective licenses.

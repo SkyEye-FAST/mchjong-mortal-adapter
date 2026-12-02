@@ -1,0 +1,42 @@
+{
+  "players": 3,
+  "selected_iteration": 1,
+  "validation": [
+    {
+      "deals": 288,
+      "seat_hands": 864,
+      "points_per_hand": 190.50925925925924,
+      "confidence_interval_95": [
+        -36.58159067900158,
+        417.60010919752006
+      ]
+    },
+    {
+      "deals": 288,
+      "seat_hands": 864,
+      "points_per_hand": 168.05555555555554,
+      "confidence_interval_95": [
+        -90.89479959926712,
+        427.0059107103782
+      ]
+    },
+    {
+      "deals": 288,
+      "seat_hands": 864,
+      "points_per_hand": 176.50462962962968,
+      "confidence_interval_95": [
+        -113.61600955239732,
+        466.62526881165667
+      ]
+    }
+  ],
+  "holdout": {
+    "deals": 960,
+    "seat_hands": 2880,
+    "points_per_hand": 11.145833333333318,
+    "confidence_interval_95": [
+      -129.22615813784063,
+      151.51782480450726
+    ]
+  }
+}

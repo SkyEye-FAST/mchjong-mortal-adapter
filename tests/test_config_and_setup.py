@@ -514,7 +514,10 @@ def test_create_archive_rejects_models_and_allows_runtime_libraries(tmp_path, mo
     for platform, extension in (("win32", ".zip"), ("linux", ".tar.gz")):
         root = tmp_path / f"ok-{platform}" / "adapter"
         for filename in ("adapter.exe" if platform == "win32" else "adapter", "_internal/onnxruntime/capi/onnxruntime.dll",
-                         "_internal/numpy/_core/_multiarray_umath.pyd", "_internal/libpython3.11.so.1.0", "LICENSE"):
+                         "_internal/numpy/_core/_multiarray_umath.pyd", "_internal/libpython3.11.so.1.0", "LICENSE",
+                         "models/riichi/riichi-3p.onnx", "models/riichi/riichi-3p.json",
+                         "models/riichi/riichi-4p.onnx", "models/riichi/riichi-4p.json",
+                         "models/riichi/LICENSE", "models/riichi/NOTICE"):
             file = root / filename
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b"test")
@@ -522,6 +525,11 @@ def test_create_archive_rejects_models_and_allows_runtime_libraries(tmp_path, mo
         archive = build._create_archive(root, tmp_path / f"release-{platform}")
         assert archive.name == f"release-{platform}{extension}"
         build.verify_archive(archive, "adapter")
+        extra_model = root / "models" / "riichi" / "extra.onnx"
+        extra_model.write_bytes(b"test")
+        with pytest.raises(ValueError, match="forbidden artifact"):
+            build._create_archive(root, tmp_path / f"release-{platform}")
+        extra_model.unlink()
         sample = root / "_internal" / "onnxruntime" / "datasets" / "sigmoid.onnx"
         sample.parent.mkdir()
         sample.write_bytes(b"sample")

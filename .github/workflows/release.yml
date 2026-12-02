@@ -34,7 +34,7 @@ jobs:
       - name: Install build dependencies
         run: uv sync --locked --group build
 
-      - name: Build weight-free standalone executable bundle
+      - name: Build standalone executable bundle
         run: uv run --group build python scripts/build_standalone.py --archive
 
       - name: Rename release archive
@@ -42,10 +42,16 @@ jobs:
         run: |
           Move-Item -Force "dist/mchjong-mortal-adapter${{ matrix.ext }}" "dist/mchjong-mortal-adapter-${{ matrix.target }}${{ matrix.ext }}"
 
-      - name: Verify archive has no model weights or external Mahjong binaries
-        run: uv run python scripts/build_standalone.py --verify-archive "dist/mchjong-mortal-adapter-${{ matrix.target }}${{ matrix.ext }}"
+      - name: Verify archive only includes allowed bundled models and no external Mahjong binaries
+        shell: pwsh
+        run: |
+          uv run python scripts/build_standalone.py --verify-archive "dist/mchjong-mortal-adapter-${{ matrix.target }}${{ matrix.ext }}"
+          foreach ($f in @("riichi-3p.onnx", "riichi-3p.json", "riichi-4p.onnx", "riichi-4p.json", "LICENSE", "NOTICE")) {
+            $p = "dist/standalone/mchjong-mortal-adapter/models/riichi/$f"
+            if (-not (Test-Path -LiteralPath $p)) { throw "Missing bundled model asset: $p" }
+          }
 
-      - name: Smoke test weight-free frozen executable over HTTP
+      - name: Smoke test frozen executable over HTTP
         shell: pwsh
         run: |
           $exe = (Resolve-Path "dist/standalone/mchjong-mortal-adapter/${{ matrix.exe }}").Path
