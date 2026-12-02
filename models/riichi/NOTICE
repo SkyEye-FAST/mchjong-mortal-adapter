@@ -8,6 +8,5 @@ under the Apache License, Version 2.0 (see the accompanying LICENSE file):
 
 Modification notice:
 Both models were converted to ONNX (opset 17) and had their policy heads
-fine-tuned on simulated hands using training/tune_native_policy.py and
-training/native_tune_sim.rs. Evaluation summaries are recorded alongside the
+fine-tuned on simulated hands. Evaluation summaries are recorded alongside the
 models in riichi-3p.json and riichi-4p.json.
