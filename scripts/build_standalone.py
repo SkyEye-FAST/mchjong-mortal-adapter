@@ -153,7 +153,10 @@ def _is_runtime_library(path: PurePosixPath) -> bool:
         return True
     if path.suffix.lower() not in {".pyd", ".so"}:
         return False
-    modules = sys.stdlib_module_names if parent in {(), ("lib-dynload",)} else PACKAGE_EXTENSIONS.get(parent, ())
+    is_stdlib = parent in {(), ("lib-dynload",)} or (
+        len(parent) == 2 and re.fullmatch(r"python\d+\.\d+", parent[0]) and parent[1] == "lib-dynload"
+    )
+    modules = sys.stdlib_module_names if is_stdlib else PACKAGE_EXTENSIONS.get(parent, ())
     return name.split(".", 1)[0] in modules
 
 
