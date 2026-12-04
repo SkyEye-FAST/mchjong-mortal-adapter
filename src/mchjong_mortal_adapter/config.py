@@ -25,7 +25,7 @@ BotKind = Literal[
     "mortal-4p",
     "akagi-3p",
     "mortal-4p-onnx",
-    "akagi-3p-onnx",
+    "mortal-3p-onnx",
     "mortal-3p-v5-onnx",
     "mjai-subprocess",
 ]
@@ -141,12 +141,12 @@ def _parse_bot(raw: object, base_dir: Path, seen_ids: set[str]) -> BotEntry:
         "mortal-4p",
         "akagi-3p",
         "mortal-4p-onnx",
-        "akagi-3p-onnx",
+        "mortal-3p-onnx",
         "mortal-3p-v5-onnx",
         "mjai-subprocess",
     ):
         raise ValueError(
-            f"bots[{bot_id}].kind must be 'mortal-4p', 'akagi-3p', 'mortal-4p-onnx', 'akagi-3p-onnx', 'mortal-3p-v5-onnx', or 'mjai-subprocess'"
+            f"bots[{bot_id}].kind must be 'mortal-4p', 'akagi-3p', 'mortal-4p-onnx', 'mortal-3p-onnx', 'mortal-3p-v5-onnx', or 'mjai-subprocess'"
         )
 
     if kind == "mortal-4p":
@@ -205,16 +205,16 @@ def _parse_bot(raw: object, base_dir: Path, seen_ids: set[str]) -> BotEntry:
             libriichi_path=_resolve_path(base_dir, raw.get("libriichi_path"), f"bots[{bot_id}].libriichi_path"),
         )
 
-    if kind == "akagi-3p-onnx":
+    if kind == "mortal-3p-onnx":
         player_count = raw.get("player_count", 3)
         if player_count != 3:
-            raise ValueError(f"bots[{bot_id}] with kind 'akagi-3p-onnx' requires player_count = 3")
+            raise ValueError(f"bots[{bot_id}] with kind 'mortal-3p-onnx' requires player_count = 3")
         presets = _parse_presets(raw.get("presets"), 3, bot_id)
         lib_raw = raw.get("libriichi_path") if raw.get("libriichi_path") is not None else raw.get("runtime_path")
         return BotEntry(
             id=bot_id,
             name=name,
-            kind="akagi-3p-onnx",
+            kind="mortal-3p-onnx",
             player_count=3,
             presets=presets,
             model_path=_resolve_path(base_dir, raw.get("model_path"), f"bots[{bot_id}].model_path"),
@@ -313,7 +313,7 @@ def instantiate_bots(entries: Sequence[BotEntry]) -> list[RegisteredBot]:
                 entry.libriichi_path,
                 name=entry.id,
             )
-        elif entry.kind == "akagi-3p-onnx":
+        elif entry.kind == "mortal-3p-onnx":
             assert entry.model_path and entry.libriichi_path
             backend = OnnxThreePlayerBackend(
                 entry.model_path,

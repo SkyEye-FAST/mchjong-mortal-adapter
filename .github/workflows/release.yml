@@ -54,7 +54,7 @@ jobs:
           import zipfile
           from pathlib import Path
 
-          from scripts.build_standalone import BUNDLED_MODEL_FILES, verify_archive
+          from scripts.build_standalone import BUNDLED_MODELS_PATH, BUNDLED_MODEL_FILES, verify_archive
 
           target, extension = sys.argv[1:]
           archive = Path(f"dist/mchjong-mortal-adapter{extension}").replace(
@@ -67,7 +67,7 @@ jobs:
           else:
               with tarfile.open(archive, "r:gz") as bundle:
                   files = {entry.name for entry in bundle if entry.isfile()}
-          missing = {f"mchjong-mortal-adapter/models/riichi/{name}" for name in BUNDLED_MODEL_FILES} - files
+          missing = {f"mchjong-mortal-adapter/{BUNDLED_MODELS_PATH}/{name}" for name in BUNDLED_MODEL_FILES} - files
           if missing:
               raise SystemExit(f"Missing bundled model assets: {sorted(missing)}")
           print(f"Verified standalone archive and {len(BUNDLED_MODEL_FILES)} bundled model assets: {archive}")
@@ -173,7 +173,7 @@ jobs:
                           except subprocess.TimeoutExpired:
                               proc.kill()
                               proc.wait()
-          print("Weight-free frozen HTTP smoke PASS")
+          print("Frozen HTTP smoke PASS")
           ' 'dist/mchjong-mortal-adapter-${{ matrix.target }}${{ matrix.ext }}' '${{ matrix.exe }}'
 
       - uses: actions/upload-artifact@v4

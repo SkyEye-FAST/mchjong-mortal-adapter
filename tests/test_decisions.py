@@ -176,7 +176,8 @@ def test_plain_decision_and_http_endpoints():
     client = TestClient(create_app(DecisionService({backend.name: (4, backend)})))
     assert client.get("/v1/health").json() == {"protocol_version": PROTOCOL_VERSION, "status": "ready", "bots": 1}
     assert client.get("/v1/bots").json() == {"protocol_version": PROTOCOL_VERSION,
-        "bots": [{"id": "fake", "name": "Fake", "player_count": 4, "presets": ["TENHOU_4"]}]}
+        "bots": [{"id": "fake", "name": "Fake", "player_count": 4,
+                  "presets": ["TENHOU_4", "MAHJONG_SOUL_4"]}]}
     body = request().model_dump(mode="json")
     response = client.post("/v1/decisions", json=body)
     assert response.status_code == 200
@@ -194,7 +195,7 @@ def test_bot_selection_protocol_and_preset_are_enforced():
                    events=[{"kind": "DISCARD", "seat": 1, "tile": 0}]).model_dump(mode="json")
     for change, status in (({"bot_id": "other"}, 503),
                            ({"protocol_version": 2}, 400),
-                           ({"preset": "MAHJONG_SOUL_4"}, 422)):
+                           ({"preset": "MAHJONG_SOUL_3"}, 422)):
         assert client.post("/v1/decisions", json={**body, **change}).status_code == status
     assert service.sessions == {}
 

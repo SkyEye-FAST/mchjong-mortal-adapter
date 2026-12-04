@@ -33,8 +33,8 @@ PRESETS_BY_PLAYERS: dict[int, frozenset[str]] = {
     3: frozenset({"TENHOU_3", "MAHJONG_SOUL_3"}),
 }
 DEFAULT_PRESETS: dict[int, tuple[str, ...]] = {
-    4: ("TENHOU_4",),
-    3: ("TENHOU_3",),
+    4: ("TENHOU_4", "MAHJONG_SOUL_4"),
+    3: ("TENHOU_3", "MAHJONG_SOUL_3"),
 }
 RUNTIME_IMPORT_LOCK = threading.RLock()
 
@@ -316,7 +316,7 @@ class OnnxFourPlayerBackend:
 
 
 class OnnxThreePlayerBackend:
-    """Three-player Akagi Mortal inference using ONNX Runtime without PyTorch."""
+    """Three-player Mortal v4 inference using ONNX Runtime without PyTorch."""
 
     def __init__(self, model_path: Path, libriichi3p_path: Path, *, name: str = "mortal-3p"):
         self.name = name
@@ -324,7 +324,7 @@ class OnnxThreePlayerBackend:
         extension = load_runtime_extension(libriichi3p_root, "libriichi3p")
         consts = importlib.import_module("libriichi3p.consts")
         if consts.ACTION_SPACE != 44 or consts.obs_shape(4) != (775, 34):
-            raise ValueError("Akagi sanma runtime must use 44 actions and 775 observation channels")
+            raise ValueError("Mortal v4 sanma runtime must use 44 actions and 775 observation channels")
         self.Bot = importlib.import_module("libriichi3p.mjai").Bot
         self.engine = OnnxMortalEngine(
             model_path,

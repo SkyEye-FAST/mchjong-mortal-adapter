@@ -10,23 +10,23 @@ session_ttl_seconds = 1800
 # Optional Bearer token for non-loopback deployments (or set MCHJONG_ADAPTER_AUTH_TOKEN):
 # auth_token = "replace-with-random-secret"
 
-# Default lightweight ONNX Runtime backends (no PyTorch or Git required at runtime):
+# Bundled Mortal v4 ONNX weights (requires matching native extensions):
 [[bots]]
 id = "mortal-4p"
 name = "Mortal 4P"
 kind = "mortal-4p-onnx"
 player_count = 4
-presets = ["TENHOU_4"]
-model_path = "runtime/models/mortal-4p.onnx"
+presets = ["TENHOU_4", "MAHJONG_SOUL_4"]
+model_path = "models/mortal/mortal-4p.onnx"
 libriichi_path = "runtime/libriichi4"
 
 [[bots]]
 id = "mortal-3p"
 name = "Mortal 3P"
-kind = "akagi-3p-onnx"
+kind = "mortal-3p-onnx"
 player_count = 3
-presets = ["TENHOU_3"]
-model_path = "runtime/models/mortal-3p.onnx"
+presets = ["TENHOU_3", "MAHJONG_SOUL_3"]
+model_path = "models/mortal/mortal-3p.onnx"
 libriichi_path = "runtime/libriichi3p"
 
 # Optional native Mateces/mortal-sanma v5 ONNX backend (780x34 obs, native 3-seat mjai):
@@ -35,7 +35,7 @@ libriichi_path = "runtime/libriichi3p"
 # name = "Mortal 3P v5"
 # kind = "mortal-3p-v5-onnx"
 # player_count = 3
-# presets = ["TENHOU_3"]
+# presets = ["TENHOU_3", "MAHJONG_SOUL_3"]
 # model_path = "runtime/models/mortal-3p-v5.onnx"
 # libriichi_path = "runtime/libriichi_sanma"
 # module_name = "libriichi_sanma"
@@ -46,7 +46,7 @@ libriichi_path = "runtime/libriichi3p"
 # name = "Mortal 4P (PyTorch)"
 # kind = "mortal-4p"
 # player_count = 4
-# presets = ["TENHOU_4"]
+# presets = ["TENHOU_4", "MAHJONG_SOUL_4"]
 # mortal_checkout = "C:/Java/Mortal"
 # model_path = "build/akagi4/mortal.pth"
 # libriichi_path = "build/libriichi4"
@@ -59,7 +59,7 @@ libriichi_path = "runtime/libriichi3p"
 # name = "Custom MJAI Bot"
 # kind = "mjai-subprocess"
 # player_count = 4
-# presets = ["TENHOU_4"]
+# presets = ["TENHOU_4", "MAHJONG_SOUL_4"]
 # command = ["python", "bot.py", "{seat}"]
 # cwd = "path/to/bot"  # Omit to use the directory containing adapter.toml.
 # timeout_seconds = 15.0

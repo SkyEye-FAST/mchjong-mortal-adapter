@@ -4,8 +4,8 @@ __pycache__/
 *.py[cod]
 *.pth
 *.onnx
-!/models/riichi/riichi-3p.onnx
-!/models/riichi/riichi-4p.onnx
+!/models/mortal/mortal-3p.onnx
+!/models/mortal/mortal-4p.onnx
 *.pyd
 *.so
 adapter.toml

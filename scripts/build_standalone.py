@@ -18,6 +18,8 @@ HIDDEN_IMPORTS = (
     "uvicorn.lifespan.on",
     "uvicorn.lifespan.off",
     "mchjong_mortal_adapter.onnx_engine",
+    # Host-supplied libriichi modules import this from Rust at inference time.
+    "numpy.core.multiarray",
 )
 EXCLUDED_MODULES = (
     "torch",
@@ -31,19 +33,17 @@ EXCLUDED_MODULES = (
     "onnxruntime.datasets",
 )
 MODEL_SUFFIXES = {".onnx", ".onnx_data", ".pth", ".pt", ".safetensors", ".ckpt"}
-BUNDLED_MODELS_DIR = REPO_ROOT / "models" / "riichi"
+BUNDLED_MODELS_PATH = PurePosixPath("models/mortal")
+BUNDLED_MODELS_DIR = REPO_ROOT / BUNDLED_MODELS_PATH
 BUNDLED_MODEL_FILES = (
-    "riichi-3p.onnx",
-    "riichi-3p.json",
-    "riichi-4p.onnx",
-    "riichi-4p.json",
+    "mortal-3p.onnx",
+    "mortal-4p.onnx",
     "LICENSE",
     "NOTICE",
 )
-ALLOWED_BUNDLED_ONNX = frozenset({
-    "models/riichi/riichi-3p.onnx",
-    "models/riichi/riichi-4p.onnx",
-})
+ALLOWED_BUNDLED_ONNX = frozenset(
+    (BUNDLED_MODELS_PATH / name).as_posix() for name in BUNDLED_MODEL_FILES if name.endswith(".onnx")
+)
 NATIVE_SUFFIXES = {".pyd", ".dll", ".so", ".dylib", ".exe", ".a", ".lib", ".node"}
 ARCHIVE_SUFFIXES = {".zip", ".tar", ".gz", ".xz", ".bz2", ".7z", ".rar", ".whl", ".npz"}
 SUPPORT_LIBRARIES = re.compile(
@@ -162,7 +162,8 @@ def _is_runtime_library(path: PurePosixPath) -> bool:
 
 def _check_archive_file(path: PurePosixPath, bundle_name: str, header: bytes) -> None:
     name = path.name.lower()
-    if path.suffix.lower() in MODEL_SUFFIXES and path.as_posix() not in ALLOWED_BUNDLED_ONNX:
+    bundled_model = path.as_posix() in ALLOWED_BUNDLED_ONNX
+    if path.suffix.lower() in MODEL_SUFFIXES and not bundled_model:
         raise ValueError(f"forbidden artifact in standalone archive: {path}")
     if path.as_posix() != "_internal/base_library.zip" and (
         path.suffix.lower() in ARCHIVE_SUFFIXES or header.startswith(b"PK\x03\x04")
@@ -170,7 +171,7 @@ def _check_archive_file(path: PurePosixPath, bundle_name: str, header: bytes) ->
         raise ValueError(f"unexpected nested archive in standalone archive: {path}")
     if len(path.parts) == 1 and path.name in {bundle_name, f"{bundle_name}.exe"}:
         return
-    if name.startswith(("libriichi", "liblibriichi", "mortal")):
+    if name.startswith(("libriichi", "liblibriichi", "mortal")) and not bundled_model:
         raise ValueError(f"forbidden artifact in standalone archive: {path}")
     if {"onnxruntime", "datasets"}.issubset(part.lower() for part in path.parts):
         raise ValueError(f"forbidden ONNX Runtime sample data in standalone archive: {path}")
@@ -287,7 +288,7 @@ def main() -> None:
 
     shutil.copy2(REPO_ROOT / "LICENSE", bundle_dir / "LICENSE")
     shutil.copy2(REPO_ROOT / "adapter.example.toml", bundle_dir / "adapter.example.toml")
-    bundled_dest = bundle_dir / "models" / "riichi"
+    bundled_dest = bundle_dir / BUNDLED_MODELS_PATH
     bundled_dest.mkdir(parents=True, exist_ok=True)
     for filename in BUNDLED_MODEL_FILES:
         shutil.copy2((BUNDLED_MODELS_DIR / filename).resolve(strict=True), bundled_dest / filename)

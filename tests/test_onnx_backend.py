@@ -14,6 +14,23 @@ from mchjong_mortal_adapter.config import instantiate_bots, load_config
 from mchjong_mortal_adapter.onnx_engine import OnnxMortalEngine, dueling_q_values
 
 
+def test_bundled_models_run_with_example_config():
+    example = Path(__file__).resolve().parent.parent / "adapter.example.toml"
+    specs = {"mortal-3p-onnx": (775, 44), "mortal-4p-onnx": (1012, 46)}
+    entries = load_config(example).bots
+    assert {entry.kind for entry in entries} == specs.keys()
+    for entry in entries:
+        channels, action_count = specs[entry.kind]
+        engine = OnnxMortalEngine(entry.model_path, action_space=action_count, obs_channels=channels, name=entry.id)
+        observations = np.zeros((2, channels, 34), dtype=np.float32)
+        legal = np.zeros((2, action_count), dtype=bool)
+        legal[0, 0] = True
+        legal[1, -1] = True
+        actions, scores, _, _ = engine.react_batch(observations, legal)
+        assert actions == [0, action_count - 1]
+        assert np.isfinite(np.asarray(scores)[legal]).all()
+
+
 def load_export_script():
     path = Path(__file__).resolve().parent.parent / "scripts" / "export_onnx.py"
     spec = importlib.util.spec_from_file_location("export_onnx", path)
@@ -331,7 +348,7 @@ libriichi_path = "lib4"
 
 [[bots]]
 id = "onnx-3p"
-kind = "akagi-3p-onnx"
+kind = "mortal-3p-onnx"
 model_path = "mortal3.onnx"
 libriichi_path = "lib3"
 """,

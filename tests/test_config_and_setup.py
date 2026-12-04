@@ -99,10 +99,10 @@ include_can_act = true
     assert b4.mortal_checkout == (tmp_path / "mortal").resolve()
     assert b4.model_path == (tmp_path / "model.pth").resolve()
     assert b4.libriichi_path == (tmp_path / "lib4").resolve()
-    assert b4.presets == ("TENHOU_4",)
+    assert b4.presets == ("TENHOU_4", "MAHJONG_SOUL_4")
     assert b3.name == "Mortal 3P"
     assert b3.runtime_path == (tmp_path / "akagi3").resolve()
-    assert b3.presets == ("TENHOU_3",)
+    assert b3.presets == ("TENHOU_3", "MAHJONG_SOUL_3")
     assert bsub.command == ("python", "bot.py", "{seat}")
     assert bsub.cwd == (tmp_path / "botdir").resolve()
     assert bsub.env == {"MODE": "fast"}
@@ -418,7 +418,7 @@ def test_create_archive_rejects_models_and_allows_runtime_libraries(tmp_path, mo
             "adapter.exe" if platform == "win32" else "adapter",
             "LICENSE",
             *runtime_libraries[platform],
-            *(f"models/riichi/{name}" for name in build.BUNDLED_MODEL_FILES),
+            *(f"{build.BUNDLED_MODELS_PATH}/{name}" for name in build.BUNDLED_MODEL_FILES),
         )
         for filename in filenames:
             file = root / filename
@@ -428,7 +428,7 @@ def test_create_archive_rejects_models_and_allows_runtime_libraries(tmp_path, mo
         archive = build._create_archive(root, tmp_path / f"release-{platform}")
         assert archive.name == f"release-{platform}{extension}"
         build.verify_archive(archive, "adapter")
-        extra_model = root / "models" / "riichi" / "extra.onnx"
+        extra_model = root / build.BUNDLED_MODELS_PATH / "extra.onnx"
         extra_model.write_bytes(b"test")
         with pytest.raises(ValueError, match="forbidden artifact"):
             build._create_archive(root, tmp_path / f"release-{platform}")
