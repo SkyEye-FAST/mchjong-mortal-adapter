@@ -50,7 +50,7 @@ SUPPORT_LIBRARIES = re.compile(
     r"(?:python\d+|vcruntime\d+(?:_\d+)?|msvcp\d+(?:_\w+)?|ucrtbase|api-ms-win-[\w-]+|"
     r"lib(?:python\d+(?:\.\d+)*|gcc_s|stdc\+\+|z|bz2|lzma|ffi|crypto|ssl|sqlite3|expat|uuid|"
     r"gdbm(?:_compat)?|mpdec|ncursesw?|tinfo|readline|crypt|gomp|openblas[\w-]*|quadmath|gfortran|intl)|"
-    r"lib(?:crypto|ssl)-\d+-x64|libffi-\d+|intl)"
+    r"lib(?:crypto|ssl)-\d+(?:-x64)?|libffi-\d+|intl)"
     r"(?:\.\d+)*\.(?:dll|dylib|so(?:\.\d+)*)"
 )
 ONNX_LIBRARIES = re.compile(
@@ -146,7 +146,7 @@ def _is_runtime_library(path: PurePosixPath) -> bool:
         return True
     if parent in {(), ("numpy.libs",), ("numpy", ".libs"), ("numpy", ".dylibs")} and NUMPY_LIBRARIES.fullmatch(name):
         return True
-    if not parent and SUPPORT_LIBRARIES.fullmatch(name):
+    if not parent and (name == "python" or SUPPORT_LIBRARIES.fullmatch(name)):
         return True
     if path.suffix.lower() not in {".pyd", ".so"}:
         return False
