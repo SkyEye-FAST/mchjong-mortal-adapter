@@ -10,7 +10,7 @@ session_ttl_seconds = 1800
 # Optional Bearer token for non-loopback deployments (or set MCHJONG_ADAPTER_AUTH_TOKEN):
 # auth_token = "replace-with-random-secret"
 
-# Bundled Mortal v4 ONNX weights (requires matching native extensions):
+# Bundled Mortal v4 ONNX models and native extensions:
 [[bots]]
 id = "mortal-4p"
 name = "Mortal 4P"
@@ -18,7 +18,7 @@ kind = "mortal-4p-onnx"
 player_count = 4
 presets = ["TENHOU_4", "MAHJONG_SOUL_4"]
 model_path = "models/mortal/mortal-4p.onnx"
-libriichi_path = "runtime/libriichi4"
+libriichi_path = "models/mortal/libriichi4p"
 
 [[bots]]
 id = "mortal-3p"
@@ -27,7 +27,7 @@ kind = "mortal-3p-onnx"
 player_count = 3
 presets = ["TENHOU_3", "MAHJONG_SOUL_3"]
 model_path = "models/mortal/mortal-3p.onnx"
-libriichi_path = "runtime/libriichi3p"
+libriichi_path = "models/mortal/libriichi3p"
 
 # Optional native Mateces/mortal-sanma v5 ONNX backend (780x34 obs, native 3-seat mjai):
 # [[bots]]

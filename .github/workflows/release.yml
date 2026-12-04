@@ -23,10 +23,6 @@ jobs:
             target: linux-x64
             ext: .tar.gz
             exe: mchjong-mortal-adapter
-          - os: ubuntu-24.04-arm
-            target: linux-arm64
-            ext: .tar.gz
-            exe: mchjong-mortal-adapter
           - os: macos-latest
             target: macos-arm64
             ext: .tar.gz
@@ -77,17 +73,16 @@ jobs:
         shell: bash
         run: |
           uv run --locked python -c '
-          import json
           import shutil
           import socket
           import subprocess
           import sys
           import tempfile
           import time
-          import uuid
           from pathlib import Path
 
           import httpx
+          from smoke.real_models import position
 
           archive = Path(sys.argv[1]).resolve()
           with tempfile.TemporaryDirectory(prefix="mchjong-smoke-") as tmp:
@@ -97,33 +92,12 @@ jobs:
               else:
                   shutil.unpack_archive(archive, work, filter="data")
               exe = work / "mchjong-mortal-adapter" / sys.argv[2]
-              bot = work / "bot.py"
-              bot.write_text(
-                  "import json, sys\n"
-                  "for raw in sys.stdin:\n"
-                  "    event = json.loads(raw)\n"
-                  "    action = {\"type\": \"none\"}\n"
-                  "    if event[\"type\"] == \"tsumo\":\n"
-                  "        action = {\"type\": \"dahai\", \"actor\": 0, \"pai\": \"1m\", \"tsumogiri\": False}\n"
-                  "    print(json.dumps(action), flush=True)\n",
-                  encoding="utf-8",
-              )
               with socket.socket() as sock:
                   sock.bind(("127.0.0.1", 0))
                   port = sock.getsockname()[1]
-              config = work / "adapter.toml"
-              command = json.dumps([sys.executable, str(bot)], ensure_ascii=False)
-              config.write_text(
-                  f"[server]\nhost = \"127.0.0.1\"\nport = {port}\n\n"
-                  "[[bots]]\nid = \"smoke-mjai\"\nname = \"Smoke MJAI\"\nkind = \"mjai-subprocess\"\n"
-                  "player_count = 4\npresets = [\"TENHOU_4\"]\n"
-                  f"command = {command}\n",
-                  encoding="utf-8",
-              )
-
               log_path = work / "adapter.log"
               with log_path.open("wb") as log:
-                  proc = subprocess.Popen([str(exe), "--config", str(config)], cwd=work,
+                  proc = subprocess.Popen([str(exe), "--port", str(port)], cwd=work,
                                           stdout=log, stderr=subprocess.STDOUT)
                   try:
                       with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
@@ -131,7 +105,7 @@ jobs:
                           while proc.poll() is None and time.monotonic() < deadline:
                               try:
                                   health = client.get("/v1/health", timeout=1).raise_for_status().json()
-                                  if health["bots"] == 1:
+                                  if health["bots"] == 2:
                                       break
                               except httpx.HTTPError:
                                   pass
@@ -140,28 +114,11 @@ jobs:
                               raise RuntimeError("Frozen executable did not become ready")
 
                           bots = client.get("/v1/bots").raise_for_status().json()["bots"]
-                          assert [bot["id"] for bot in bots] == ["smoke-mjai"], bots
-                          request = {
-                              "protocol_version": 1,
-                              "bot_id": "smoke-mjai",
-                              "preset": "TENHOU_4",
-                              "table_id": str(uuid.UUID(int=1)),
-                              "session_id": str(uuid.UUID(int=2)),
-                              "hand_number": 0,
-                              "seat": 0,
-                              "player_count": 4,
-                              "decision": 1,
-                              "opening": {
-                                  "round": 0, "dealer": 0, "honba": 0, "riichi_sticks": 0,
-                                  "scores": [25000, 25000, 25000, 25000],
-                                  "hand": list(range(0, 52, 4)), "dora_marker": 108,
-                              },
-                              "events": [{"kind": "DRAW", "seat": 0, "tile": 52}],
-                              "legal_actions": [{"type": "DISCARD", "tiles": [0]}],
-                              "drawn_tile": 52, "focus": None, "melds": [],
-                          }
-                          reply = client.post("/v1/decisions", json=request, timeout=10).raise_for_status().json()
-                          assert reply["action_index"] == 0, reply
+                          assert {bot["id"] for bot in bots} == {"mortal-3p", "mortal-4p"}, bots
+                          for players in (3, 4):
+                              request = position(players)
+                              reply = client.post("/v1/decisions", json=request, timeout=30).raise_for_status().json()
+                              assert 0 <= reply["action_index"] < len(request["legal_actions"]), reply
                   except Exception:
                       print(log_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
                       raise
@@ -209,8 +166,8 @@ jobs:
 
           root = Path("release-assets")
           archives = sorted((*root.glob("*.zip"), *root.glob("*.tar.gz")))
-          if len(archives) != 4:
-              raise SystemExit(f"Expected four release archives, found: {archives}")
+          if len(archives) != 3:
+              raise SystemExit(f"Expected three release archives, found: {archives}")
           with (root / "SHA256SUMS.txt").open("w", encoding="ascii", newline="\n") as sums:
               for archive in archives:
                   with archive.open("rb") as data:

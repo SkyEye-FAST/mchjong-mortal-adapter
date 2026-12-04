@@ -465,7 +465,8 @@ def test_installer_scripts_syntax_and_lf_endings():
     repo = b"SkyEye-FAST/mchjong-mortal-adapter"
     shell = (root / "install.sh").read_bytes()
     assert b"\r" not in shell
-    assert all(value in shell for value in (repo, b"linux-x64", b"linux-arm64", b"macos-arm64"))
+    assert all(value in shell for value in (repo, b"linux-x64", b"macos-arm64"))
+    assert b"linux-arm64" not in shell
     powershell = root / "install.ps1"
     script = powershell.read_bytes()
     assert repo in script and b"windows-x64" in script

@@ -1,11 +1,14 @@
 """Build a standalone onedir executable bundle with PyInstaller."""
 
 import argparse
+import hashlib
+import platform
 import re
 import shutil
 import stat
 import sys
 import tarfile
+import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -18,7 +21,7 @@ HIDDEN_IMPORTS = (
     "uvicorn.lifespan.on",
     "uvicorn.lifespan.off",
     "mchjong_mortal_adapter.onnx_engine",
-    # Host-supplied libriichi modules import this from Rust at inference time.
+    # Libriichi modules import this from Rust at inference time.
     "numpy.core.multiarray",
 )
 EXCLUDED_MODULES = (
@@ -30,6 +33,7 @@ EXCLUDED_MODULES = (
     "matplotlib",
     "scipy",
     "IPython",
+    "psutil",
     "onnxruntime.datasets",
 )
 MODEL_SUFFIXES = {".onnx", ".onnx_data", ".pth", ".pt", ".safetensors", ".ckpt"}
@@ -44,6 +48,38 @@ BUNDLED_MODEL_FILES = (
 ALLOWED_BUNDLED_ONNX = frozenset(
     (BUNDLED_MODELS_PATH / name).as_posix() for name in BUNDLED_MODEL_FILES if name.endswith(".onnx")
 )
+UPSTREAM_RELEASE = "https://github.com/shinkuan/Akagi-MjaiBot-Mortal/releases/download/v0.1.0"
+RUNTIME_ARCHIVES = {
+    "4p": "757d3cceca9212e7f88e7614157bd404dd8dee682d3007428f66e02d2f6ff670",
+    "3p": "6890345121062f2d21c3c8e688f7c641a9e92ec2ca79122be8f9cd62ebdbcf3d",
+}
+RUNTIME_TARGETS = {
+    ("win32", "amd64"): ("x86_64-pc-windows-msvc", ".pyd"),
+    ("linux", "x86_64"): ("x86_64-unknown-linux-gnu", ".so"),
+    ("darwin", "arm64"): ("aarch64-apple-darwin", ".so"),
+}
+
+
+def bundle_runtime(destination: Path, cache: Path) -> None:
+    """Install the verified upstream native extensions for this release target."""
+    target = RUNTIME_TARGETS.get((sys.platform, platform.machine().lower()))
+    if target is None:
+        raise ValueError(f"unsupported standalone target: {sys.platform}/{platform.machine()}")
+    cache.mkdir(parents=True, exist_ok=True)
+    tag, suffix = target
+    for players, expected in RUNTIME_ARCHIVES.items():
+        archive = cache / f"release{players}.zip"
+        if not archive.is_file():
+            urllib.request.urlretrieve(f"{UPSTREAM_RELEASE}/{archive.name}", archive)
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
+            raise ValueError(f"SHA-256 mismatch for {archive}")
+        module = "libriichi" if players == "4p" else "libriichi3p"
+        filename = f"{module}-3.11-{tag}{suffix}"
+        output = destination / f"libriichi{players}" / filename
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(archive) as source, source.open(f"libriichi/{filename}") as data:
+            with output.open("wb") as out:
+                shutil.copyfileobj(data, out)
 NATIVE_SUFFIXES = {".pyd", ".dll", ".so", ".dylib", ".exe", ".a", ".lib", ".node"}
 ARCHIVE_SUFFIXES = {".zip", ".tar", ".gz", ".xz", ".bz2", ".7z", ".rar", ".whl", ".npz"}
 SUPPORT_LIBRARIES = re.compile(
@@ -162,6 +198,10 @@ def _is_runtime_library(path: PurePosixPath) -> bool:
 
 def _check_archive_file(path: PurePosixPath, bundle_name: str, header: bytes) -> None:
     name = path.name.lower()
+    if len(path.parts) == 4 and path.parts[:2] == ("models", "mortal"):
+        module = {"libriichi4p": "libriichi", "libriichi3p": "libriichi3p"}.get(path.parts[2])
+        if module and any(name == f"{module}-3.11-{tag}{suffix}" for tag, suffix in RUNTIME_TARGETS.values()):
+            return
     bundled_model = path.as_posix() in ALLOWED_BUNDLED_ONNX
     if path.suffix.lower() in MODEL_SUFFIXES and not bundled_model:
         raise ValueError(f"forbidden artifact in standalone archive: {path}")
@@ -292,10 +332,11 @@ def main() -> None:
     bundled_dest.mkdir(parents=True, exist_ok=True)
     for filename in BUNDLED_MODEL_FILES:
         shutil.copy2((BUNDLED_MODELS_DIR / filename).resolve(strict=True), bundled_dest / filename)
+    bundle_runtime(bundled_dest, REPO_ROOT / "build" / "upstream")
     if runtime_src is not None:
         shutil.copytree(runtime_src, bundle_dir / "runtime", dirs_exist_ok=True)
-    if args.config_file is not None:
-        shutil.copy2(args.config_file.resolve(strict=True), bundle_dir / "adapter.toml")
+    config_file = args.config_file or REPO_ROOT / "adapter.example.toml"
+    shutil.copy2(config_file.resolve(strict=True), bundle_dir / "adapter.toml")
 
     print(f"Built standalone bundle: {bundle_dir} ({_dir_size_mb(bundle_dir):.1f} MB)")
     if args.archive:
