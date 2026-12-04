@@ -1,16 +1,6 @@
-Bundled Mortal v4 policy weights
+Bundled Mortal v4 models and native extensions
 
-The three-player and four-player ONNX files are direct inference exports of
-the mortal.pth checkpoints in release3p.zip and release4p.zip, respectively.
-Source release (v0.1.0):
-https://github.com/shinkuan/Akagi-MjaiBot-Mortal/releases/tag/v0.1.0
-Mortal upstream: https://github.com/Equim-chan/Mortal
-The accompanying LICENSE is the GNU AGPL v3 text from the source archives.
-
-Source checkpoint SHA-256:
-3P  7b77cab4cd9782f48b0a8538b264840e5f5d20f9a8469914cdb52b7d0912f384
-4P  e94dc90bc3aaf412b0270d670660d7fe55c9d33b14419f97caf42fe77c01456f
-
-The exporter uses float32 ONNX opset 17 and a dynamic batch dimension.
-PyTorch and ONNX Runtime selected the same legal action in each export check.
-Maximum absolute masked Q-value differences were 1.14e-05 (3P) and 3.81e-06 (4P).
+The ONNX models are exported from the corresponding checkpoints in
+https://github.com/shinkuan/Akagi-MjaiBot-Mortal/releases/tag/v0.1.0.
+The native extensions come from the same release. Mortal is available at
+https://github.com/Equim-chan/Mortal. See LICENSE for the AGPL v3 license.

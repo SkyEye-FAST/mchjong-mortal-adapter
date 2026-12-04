@@ -194,12 +194,10 @@ try {
     }
 
     Write-Host "Installed $App into: $InstallDir"
-    Write-Host 'Next steps:'
-    Write-Host "  1. Copy $(Join-Path $InstallDir 'adapter.example.toml') to $(Join-Path $InstallDir 'adapter.toml') if it doesn't exist"
-    Write-Host "  2. Place the matching libriichi extensions under $(Join-Path $InstallDir 'runtime')"
+    Write-Host 'Start the service:'
     $ExeLiteral = (Join-Path $InstallDir "$App.exe").Replace("'", "''")
     $ConfigLiteral = (Join-Path $InstallDir 'adapter.toml').Replace("'", "''")
-    Write-Host ("  3. Run: & '{0}' --config '{1}'" -f $ExeLiteral, $ConfigLiteral)
+    Write-Host ("  & '{0}' --config '{1}'" -f $ExeLiteral, $ConfigLiteral)
 } finally {
     if ($Lock) {
         $Lock.Dispose()

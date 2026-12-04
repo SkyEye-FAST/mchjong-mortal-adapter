@@ -28,10 +28,10 @@ To update, stop the service and run the same installation command again. With `u
 
 ## Quick Start
 
-Copy [`adapter.example.toml`](adapter.example.toml) to `adapter.toml` beside the executable. The config points to the bundled 3P and 4P Mortal v4 ONNX weights. Place the matching `libriichi` and `libriichi3p` extensions in `runtime/` using the [deployment guide](docs/deployment.md#manual-standalone-layout), then start the server:
+The standalone package includes a default configuration, 3P and 4P Mortal v4 ONNX weights, and their native extensions. Start the server:
 
 ```powershell
-mchjong-mortal-adapter --config adapter.toml --port 8791
+mchjong-mortal-adapter
 ```
 
 Then confirm `/v1/health` reports ready:
@@ -52,7 +52,7 @@ Restart the Minecraft server, open an automatic Riichi table, and select a disco
 
 ## Bundled Models
 
-Standalone releases include 3P and 4P Mortal v4 policies exported directly from their PyTorch checkpoints. Their provenance, export verification, and license are recorded in the [model notice](models/mortal/NOTICE).
+Standalone releases include 3P and 4P Mortal v4 policies exported from their PyTorch checkpoints. See the [model notice](models/mortal/NOTICE) for their source and license.
 
 ## Documentation
 

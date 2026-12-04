@@ -68,7 +68,6 @@ detect_target() {
     arch_name="$(uname -m)" || die "Could not detect the architecture."
     case "$os_name:$arch_name" in
         Linux:x86_64|Linux:amd64) printf '%s' linux-x64 ;;
-        Linux:aarch64|Linux:arm64) printf '%s' linux-arm64 ;;
         Darwin:aarch64|Darwin:arm64) printf '%s' macos-arm64 ;;
         *)
             die "No pre-built bundle for $os_name $arch_name. Install from source with: $SOURCE_INSTALL"
@@ -227,7 +226,4 @@ case ":${PATH:-}:" in
         say "  export PATH='$(quote_sh_single "$BIN_DIR")':\"\$PATH\""
         ;;
 esac
-say "Next steps:"
-say "  1. Copy ${INSTALL_DIR}/adapter.example.toml to ${INSTALL_DIR}/adapter.toml if it doesn't exist"
-say "  2. Place the matching libriichi extensions under ${INSTALL_DIR}/runtime/"
-say "  3. Run: mchjong-mortal-adapter --config '$(quote_sh_single "$INSTALL_DIR/adapter.toml")'"
+say "Start the service: mchjong-mortal-adapter --config '$(quote_sh_single "$INSTALL_DIR/adapter.toml")'"

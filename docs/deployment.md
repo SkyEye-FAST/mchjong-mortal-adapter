@@ -4,7 +4,7 @@ Deployments run either from pre-built standalone archives or directly from a Pyt
 
 ## One-Line Installers
 
-Pre-built bundles target **`windows-x64`**, **`linux-x64`**, **`linux-arm64`**, and **`macos-arm64`**. On other platforms, install directly from source with `uv tool install git+https://github.com/SkyEye-FAST/mchjong-mortal-adapter.git`. Both installers verify `SHA256SUMS.txt` when published and keep your `adapter.toml` and `runtime/` folder intact across upgrades.
+Pre-built bundles target **`windows-x64`**, **`linux-x64`**, and **`macos-arm64`**. Both installers verify `SHA256SUMS.txt` when published and keep your `adapter.toml` and `runtime/` folder intact across upgrades.
 
 **Windows (PowerShell):**
 
@@ -38,15 +38,11 @@ If you extract a release archive yourself, place your config and runtime files a
 ```text
 mchjong-mortal-adapter/
   mchjong-mortal-adapter.exe   # (`mchjong-mortal-adapter` on Linux/macOS)
-  adapter.toml                 # copy from adapter.example.toml
-  models/mortal/               # bundled Mortal v4 ONNX weights, LICENSE, NOTICE
-  runtime/libriichi4/          # host extension for the four-player backend
-  runtime/libriichi3p/         # host extension for the three-player backend
+  adapter.toml                 # default configuration
+  models/mortal/               # Mortal v4 ONNX weights, extensions, LICENSE, NOTICE
 ```
 
-1. Copy [`adapter.example.toml`](../adapter.example.toml) to `adapter.toml` next to the executable (discovered automatically on startup, or pass `--config`).
-2. Copy the CPython 3.11 extension matching your OS and architecture from the `libriichi/` directory of each [upstream Mortal release archive](https://github.com/shinkuan/Akagi-MjaiBot-Mortal/releases/tag/v0.1.0). Put the file from `release4p.zip` in `runtime/libriichi4/` and the file from `release3p.zip` in `runtime/libriichi3p/`. Preserve the file names. For a target without a prebuilt binary, supply a compatible host build.
-3. Keep the server running as a single Uvicorn worker process so loaded models stay shared in memory across tables rather than duplicated per worker:
+1. Start the bundled executable using its default configuration:
 
    ```powershell
    .\mchjong-mortal-adapter.exe --config .\adapter.toml --host 127.0.0.1 --port 8791
@@ -56,7 +52,7 @@ mchjong-mortal-adapter/
    ./mchjong-mortal-adapter --config ./adapter.toml --host 127.0.0.1 --port 8791
    ```
 
-4. When binding beyond loopback, configure a nonempty ASCII bearer token (`[A-Za-z0-9._~+/-]+=*`) via `server.auth_token`, `--auth-token`, or `MCHJONG_ADAPTER_AUTH_TOKEN`. `/v1/health` remains unauthenticated while `/v1/bots` and `/v1/decisions` require `Authorization: Bearer <token>`.
+2. When binding beyond loopback, configure a nonempty ASCII bearer token (`[A-Za-z0-9._~+/-]+=*`) via `server.auth_token`, `--auth-token`, or `MCHJONG_ADAPTER_AUTH_TOKEN`. `/v1/health` remains unauthenticated while `/v1/bots` and `/v1/decisions` require `Authorization: Bearer <token>`.
 
 ## Running from Source (`uv` + Python 3.11)
 
