@@ -18,7 +18,7 @@ uv run --group build python scripts\build_standalone.py --archive
 uv run python scripts\build_standalone.py --verify-archive dist\mchjong-mortal-adapter.zip
 ```
 
-`--verify-archive` checks that the bundle contains only the frozen runtime and the allowlisted `models/riichi/` sample policies, rejecting any other `.onnx`/`.pth` weights, sample datasets, or stray native libraries.
+`--verify-archive` checks the frozen runtime and the allowlisted Mortal v4 policies in `models/mortal/`. The archive rejects other model weights, sample datasets, and stray native libraries.
 
 ## Real-Model Smoke Check
 

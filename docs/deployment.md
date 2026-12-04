@@ -38,13 +38,14 @@ If you extract a release archive yourself, place your config and runtime files a
 ```text
 mchjong-mortal-adapter/
   mchjong-mortal-adapter.exe   # (`mchjong-mortal-adapter` on Linux/macOS)
-  adapter.toml                 # copy from adapter.example.toml and customize
-  models/riichi/               # bundled sample ONNX models, metrics, LICENSE, NOTICE
-  runtime/                     # host-compiled native extensions and your ONNX weights
+  adapter.toml                 # copy from adapter.example.toml
+  models/mortal/               # bundled Mortal v4 ONNX weights, LICENSE, NOTICE
+  runtime/libriichi4/          # host extension for the four-player backend
+  runtime/libriichi3p/         # host extension for the three-player backend
 ```
 
 1. Copy [`adapter.example.toml`](../adapter.example.toml) to `adapter.toml` next to the executable (discovered automatically on startup, or pass `--config`).
-2. Place compiled host extensions (`libriichi`, `libriichi3p`, or `libriichi_sanma` matching your OS, architecture, and CPython 3.11 ABI) and `.onnx` weights under `runtime/`.
+2. Copy the CPython 3.11 extension matching your OS and architecture from the `libriichi/` directory of each [upstream Mortal release archive](https://github.com/shinkuan/Akagi-MjaiBot-Mortal/releases/tag/v0.1.0). Put the file from `release4p.zip` in `runtime/libriichi4/` and the file from `release3p.zip` in `runtime/libriichi3p/`. Preserve the file names. For a target without a prebuilt binary, supply a compatible host build.
 3. Keep the server running as a single Uvicorn worker process so loaded models stay shared in memory across tables rather than duplicated per worker:
 
    ```powershell
@@ -113,19 +114,19 @@ See [`adapter.example.toml`](../adapter.example.toml) for a full starting templa
 | `kind` | Players | Required settings |
 | --- | --- | --- |
 | `mortal-4p-onnx` | 4 | `model_path` (`.onnx`), `libriichi_path` (`libriichi`) |
-| `akagi-3p-onnx` | 3 | `model_path` (`.onnx`), `libriichi_path` (`libriichi3p`) |
+| `mortal-3p-onnx` | 3 | `model_path` (`.onnx`), `libriichi_path` (`libriichi3p`) |
 | `mortal-3p-v5-onnx` | 3 | `model_path` (`.onnx`), `libriichi_path`, `module_name = "libriichi_sanma"` |
 | `mortal-4p` | 4 | PyTorch extra, `mortal_checkout`, `model_path` (`.pth`), `libriichi_path`, `device` |
 | `akagi-3p` | 3 | PyTorch extra, `runtime_path`, `device` |
 | `mjai-subprocess` | 3 or 4 | `command`, optional `cwd`, `timeout_seconds`, `include_can_act` |
 
-## Bundled Sample Models
+## Bundled Mortal v4 Models
 
-Standalone archives bundle two lightweight Apache-2.0 example ONNX policies under `models/riichi/`:
+Standalone archives include two Mortal v4 policies under `models/mortal/`.
 
-| Players | Model | Input `obs` | Output `logits` | Evaluation |
-| --- | --- | --- | --- | --- |
-| 3 | [`riichi-3p.onnx`](../models/riichi/riichi-3p.onnx) | `[N, 37, 27]` | `[N, 60]` | [Three-player results](../models/riichi/riichi-3p.json) |
-| 4 | [`riichi-4p.onnx`](../models/riichi/riichi-4p.onnx) | `[N, 39, 34]` | `[N, 82]` | [Four-player results](../models/riichi/riichi-4p.json) |
+| Players | Model | Input `obs` | Output `va` |
+| --- | --- | --- | --- |
+| 3 | [`mortal-3p.onnx`](../models/mortal/mortal-3p.onnx) | `[N, 775, 34]` | `[N, 45]` |
+| 4 | [`mortal-4p.onnx`](../models/mortal/mortal-4p.onnx) | `[N, 1012, 34]` | `[N, 47]` |
 
-Both graphs are float32 opset-17 models that accept dynamic batch size `N` in a compact channel-major native layout separate from Mortal backends. Licensing and attribution details live in [`models/riichi/LICENSE`](../models/riichi/LICENSE) and [`models/riichi/NOTICE`](../models/riichi/NOTICE).
+Both graphs use float32, ONNX opset 17, and a dynamic batch dimension. The output contains the value followed by action advantages. The adapter applies the legal-action mask and computes the Q values. See the [model notice](../models/mortal/NOTICE) for provenance.

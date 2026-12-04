@@ -229,5 +229,5 @@ case ":${PATH:-}:" in
 esac
 say "Next steps:"
 say "  1. Copy ${INSTALL_DIR}/adapter.example.toml to ${INSTALL_DIR}/adapter.toml if it doesn't exist"
-say "  2. Place your native extensions and .onnx weights under ${INSTALL_DIR}/runtime/"
+say "  2. Place the matching libriichi extensions under ${INSTALL_DIR}/runtime/"
 say "  3. Run: mchjong-mortal-adapter --config '$(quote_sh_single "$INSTALL_DIR/adapter.toml")'"
