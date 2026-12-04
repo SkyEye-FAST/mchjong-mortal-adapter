@@ -139,6 +139,8 @@ def _is_runtime_library(path: PurePosixPath) -> bool:
         return False
     parent = path.parts[1:-1]
     name = path.name.lower()
+    if name == "python" and (not parent or parent == ("Python.framework",)):
+        return True
     if parent == ("onnxruntime", "capi"):
         return ONNX_LIBRARIES.fullmatch(name) is not None
     # PyInstaller exposes package dependencies in _internal at runtime on Linux and macOS.
@@ -146,7 +148,7 @@ def _is_runtime_library(path: PurePosixPath) -> bool:
         return True
     if parent in {(), ("numpy.libs",), ("numpy", ".libs"), ("numpy", ".dylibs")} and NUMPY_LIBRARIES.fullmatch(name):
         return True
-    if not parent and (name == "python" or SUPPORT_LIBRARIES.fullmatch(name)):
+    if not parent and SUPPORT_LIBRARIES.fullmatch(name):
         return True
     if path.suffix.lower() not in {".pyd", ".so"}:
         return False
