@@ -139,7 +139,8 @@ def _is_runtime_library(path: PurePosixPath) -> bool:
         return False
     parent = path.parts[1:-1]
     name = path.name.lower()
-    if name == "python" and (not parent or parent == ("Python.framework",)):
+    if name == "python" and (not parent or parent == ("Python.framework",)
+                             or (len(parent) == 3 and parent[:2] == ("Python.framework", "Versions"))):
         return True
     if parent == ("onnxruntime", "capi"):
         return ONNX_LIBRARIES.fullmatch(name) is not None
@@ -220,8 +221,9 @@ def _checked_files(directory: Path, bundle_name: str, prefix: str = "") -> list[
     root = directory.resolve(strict=True)
     files: list[Path] = []
     for item in sorted(directory.rglob("*")):
-        if item.is_symlink() and (not item.is_file() or not item.resolve().is_relative_to(root)):
-            raise ValueError(f"unsafe link in standalone bundle: {item}")
+        if item.is_symlink():
+            if not item.exists() or not item.resolve().is_relative_to(root):
+                raise ValueError(f"unsafe link in standalone bundle: {item}")
         if item.is_file():
             with item.open("rb") as handle:
                 relative = PurePosixPath(prefix, item.relative_to(directory).as_posix())
